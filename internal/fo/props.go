@@ -68,6 +68,17 @@ func (n *Node) Get(name string) string {
 	return initial[name]
 }
 
+// source is the element Get takes the value of an inherited property from:
+// lengths relative to the font size are inherited as computed there.
+func (n *Node) source(name string) *Node {
+	for c := n; c != nil && inherited[name]; c = c.Parent {
+		if v, ok := c.Props[name]; ok && v != "inherit" {
+			return c
+		}
+	}
+	return n
+}
+
 // Own returns the value specified directly on n.
 func (n *Node) Own(name string) (string, bool) {
 	v, ok := n.Props[name]

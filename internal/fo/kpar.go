@@ -165,7 +165,15 @@ func (lc *lctx) breakParagraph(atoms []atom, po paraOpts, firstInBlock bool, act
 					trailing = false
 				}
 			}
-			if ls != 0 && (a.breakAfter || !trailing) {
+			if a.spaced() {
+				w -= a.glyphs() * ls
+				if trailing {
+					w += ls
+				} else if a.breakAfter {
+					w -= ls
+				}
+				els = append(els, boxEl(w, i, false))
+			} else if ls != 0 && (a.breakAfter || !trailing) {
 				els = append(els, boxEl(w-ls, i, false))
 			} else {
 				els = append(els, boxEl(w, i, false))
@@ -363,7 +371,7 @@ func (lc *lctx) assembleLine(els []kelem, atoms []atom, rc lineRec, ratio float6
 	// the last letter space of a word is only reserved when text follows it directly
 	for k := range seq {
 		a := &seq[k]
-		if a.kind != aWord || a.breakAfter || mpt(a.style.ls) == 0 {
+		if a.kind != aWord || mpt(a.style.ls) == 0 || (a.breakAfter && !a.spaced()) {
 			continue
 		}
 		trailing := false
@@ -373,6 +381,14 @@ func (lc *lctx) assembleLine(els []kelem, atoms []atom, rc lineRec, ratio float6
 			}
 			trailing = seq[j].kind != aGlue
 			break
+		}
+		if a.spaced() {
+			n := a.glyphs()
+			if trailing && !a.breakAfter {
+				n--
+			}
+			a.w = pt(mpt(a.w) - n*mpt(a.style.ls))
+			continue
 		}
 		if !trailing && len(a.runs) > 0 {
 			ls := a.style.ls

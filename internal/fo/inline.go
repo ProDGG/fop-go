@@ -1,6 +1,7 @@
 package fo
 
 import (
+	"math"
 	"strings"
 
 	"github.com/ProDGG/fop-go/internal/font"
@@ -435,11 +436,76 @@ func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool
 	if showHyphen && hy != nil {
 		push(lineItem{kind: itText, w: hy.hyphenW, style: hy.style, runs: hy.hyphen})
 	}
+	lb.spaceLetters()
 	for _, o := range open { // still open at the end of the line
 		lb.decors = append(lb.decors, decorSeg{x0: o.x0, x1: x, d: o.d, first: o.f})
 	}
 	lc.place(lb, po.strut, po.grown)
 	return lb
+}
+
+// spaced reports whether the word is set by FOP's typographic layout with
+// letter spacing, which it leaves out of the widths ("TBD - handle letter
+// spacing" in GlyphMapping.processWordMapping) but not of the drawing.
+func (a *atom) spaced() bool {
+	return a.kind == aWord && mpt(a.style.ls) != 0 && a.style.ft != nil && a.style.ft.Advanced()
+}
+
+func (a *atom) glyphs() int {
+	n := 0
+	for _, r := range a.runs {
+		n += len(r.glyphs)
+	}
+	return n
+}
+
+// spaceLetters puts the letters of such words where FOP draws them: every
+// letter is followed by the letter spacing, but there is none in a piece of
+// text with kerning (PDFPainter.drawTextWithDP).
+func (l *lineBox) spaceLetters() {
+	for i := 0; i < len(l.items); i++ {
+		st := l.items[i].style
+		if l.items[i].kind != itText || st == nil || st.ls == 0 || st.ft == nil || !st.ft.Advanced() {
+			continue
+		}
+		j, kerned := i, false
+		for ; j < len(l.items) && l.items[j].style == st && l.items[j].text == "" &&
+			(l.items[j].kind == itText || (l.items[j].kind == itGlue && l.items[j].w > 0)); j++ {
+			for _, r := range l.items[j].runs {
+				for _, g := range r.glyphs {
+					kerned = kerned || g.Extra < st.ls-1e-6 || (g.Extra > st.ls+1e-6 && g.Rune != 0xA0)
+				}
+			}
+		}
+		x := l.items[i].x
+		for k := i; k < j; k++ {
+			it := &l.items[k]
+			it.x = x
+			switch {
+			case it.kind == itGlue && kerned:
+				it.w -= 2 * st.ls
+			case it.kind == itGlue:
+				it.w -= st.ls
+			case kerned:
+				runs := append([]textRun(nil), it.runs...)
+				for m := range runs {
+					r := &runs[m]
+					r.glyphs = append([]pdf.Glyph(nil), r.glyphs...)
+					for n := range r.glyphs {
+						r.glyphs[n].Extra -= st.ls
+					}
+					r.wm -= len(r.glyphs) * mpt(st.ls)
+					r.width = pt(r.wm)
+				}
+				it.runs = runs
+				it.w = runsWidth(runs)
+			default:
+				it.w = runsWidth(it.runs)
+			}
+			x += it.w
+		}
+		i = max(i, j-1)
+	}
 }
 
 // ---------- rendering of lines ----------
@@ -512,7 +578,7 @@ func (r *renderCtx) drawLineText(l *lineBox, x, y float64) {
 	var glyphs []pdf.Glyph
 	var curFont *font.Font
 	var curStyle *textStyle
-	var startX, curRise float64
+	var startX, curRise, end float64
 	flush := func() {
 		if len(glyphs) > 0 {
 			r.drawGlyphs(curStyle, curFont, startX, baseY-curRise, glyphs)
@@ -524,12 +590,13 @@ func (r *renderCtx) drawLineText(l *lineBox, x, y float64) {
 		case itText:
 			off := 0.0
 			for _, run := range it.runs {
-				if curFont != run.ft || curStyle != it.style || len(glyphs) == 0 {
+				if curFont != run.ft || curStyle != it.style || len(glyphs) == 0 || math.Abs(it.x+off-end) > 0.002 {
 					flush()
 					curFont, curStyle, startX, curRise = run.ft, it.style, x+it.x+off, it.rise
 				}
 				glyphs = append(glyphs, run.glyphs...)
 				off += run.width
+				end = it.x + off
 			}
 		case itGlue:
 			if len(glyphs) > 0 && curFont != nil && curStyle != nil {
@@ -538,6 +605,7 @@ func (r *renderCtx) drawLineText(l *lineBox, x, y float64) {
 				gid := curFont.GlyphIndex(' ')
 				adv := float64(curFont.Advance(gid)) * curStyle.size / float64(curFont.UnitsPerEm)
 				glyphs = append(glyphs, pdf.Glyph{GID: gid, Rune: ' ', Extra: it.w - adv})
+				end = it.x + it.w
 			} else {
 				flush()
 			}

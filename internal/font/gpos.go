@@ -93,6 +93,12 @@ func xAdvanceOf(b []byte, off, vf int) int {
 	return bes16(b, p)
 }
 
+// Advanced reports whether the font has the tables for which FOP switches to its
+// typographic layout (Font.performsSubstitution, performsPositioning).
+func (f *Font) Advanced() bool {
+	return len(f.tables["GSUB"]) > 0 || len(f.tables["GPOS"]) > 0
+}
+
 // loadKern reads the GPOS kern feature lookups.
 func (f *Font) loadKern() {
 	g, ok := f.tables["GPOS"]

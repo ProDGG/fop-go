@@ -685,8 +685,8 @@ func (lc *lctx) layoutBlockContainer(n *Node) vitem {
 	if ok {
 		b.fixedH = true
 		b.bpd = mpt(h)
-		b.clipH = needClip(n)
 	}
+	b.clipH = needClip(n)
 	return b
 }
 

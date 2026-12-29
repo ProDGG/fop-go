@@ -1143,12 +1143,13 @@ func (p *rowPainter) cell(c *cellInfo, start, end, rowH, before, after int) {
 	f.h = pt(padRect)
 	y := top + bw
 	// backgrounds of the column, the part and the row show through
+	x, w, h := f.x, f.w, f.h
 	for _, n := range []*Node{t.cols[c.col].node, p.cur.part, c.from.node} {
 		if n == nil {
 			continue
 		}
 		if col, ok := ParseColor(n.Props["background-color"]); ok && col.A > 0 {
-			p.op(func(r *renderCtx, tx, ty float64) { r.fillRect(tx+f.x, ty+pt(y), f.w, f.h, col) })
+			p.op(func(r *renderCtx, tx, ty float64) { r.fillRect(tx+x, ty+pt(y), w, h, col) })
 		}
 	}
 	used := 0

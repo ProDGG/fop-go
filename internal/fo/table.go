@@ -196,6 +196,20 @@ func (lc *lctx) layoutTable(n *Node) vitem {
 			}
 		}
 	}
+	// a table with too wide columns grows, and percentages count anew
+	sum := 0
+	for _, c := range cols {
+		sum += mpt(c.w)
+	}
+	if sum > mpt(tw) {
+		tw = pt(sum)
+		b.width = tw + deco
+		for _, c := range cols {
+			if c.kind == 3 {
+				c.w = tw * c.val / 100
+			}
+		}
+	}
 	t.colX = make([]int, ncols+1)
 	for i, c := range cols {
 		t.colX[i+1] = t.colX[i] + mpt(c.w)

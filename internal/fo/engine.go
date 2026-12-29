@@ -180,6 +180,8 @@ func (e *Engine) styleFor(n *Node) *textStyle {
 	default:
 		if f, err := strconv.ParseFloat(lh, 64); err == nil {
 			st.lh = f * fs
+		} else if src := el.source("line-height"); src != el {
+			st.lh = e.styleFor(src).lh
 		} else if v, ok := e.parseLength(el, lh, fs); ok {
 			st.lh = v
 		} else {
@@ -187,12 +189,12 @@ func (e *Engine) styleFor(n *Node) *textStyle {
 		}
 	}
 	if v := el.Get("letter-spacing"); v != "" && v != "normal" {
-		if r, ok := e.parseLength(el, v, fs); ok {
+		if r, ok := e.parseLength(el.source("letter-spacing"), v, fs); ok {
 			st.ls = r
 		}
 	}
 	if v := el.Get("word-spacing"); v != "" && v != "normal" {
-		if r, ok := e.parseLength(el, v, fs); ok {
+		if r, ok := e.parseLength(el.source("word-spacing"), v, fs); ok {
 			st.ws = r
 			st.wsExplicit = true
 		}
