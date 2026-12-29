@@ -412,7 +412,7 @@ var _ = math.Abs
 func runsWidthMpt(rs []textRun) int { return mpt(runsWidth(rs)) }
 
 // reflowLines re-breaks the paragraph from the start of line l0 with a width
-// changed by delta; the new lines continue l0's numbering.
+// changed by delta; orphans and widows are counted anew.
 func (ps *paraSrc) reflowLines(l0 *lineBox, delta float64, grown [2]int) []*lineBox {
 	po := ps.po
 	po.width += delta
@@ -426,12 +426,11 @@ func (ps *paraSrc) reflowLines(l0 *lineBox, delta float64, grown [2]int) []*line
 	if len(lines) == 0 {
 		return nil
 	}
-	src := &paraSrc{lc: ps.lc, atoms: ps.atoms, po: po, first: ps.first}
+	src := &paraSrc{lc: ps.lc, atoms: ps.atoms, po: po, first: first}
 	for i, l := range lines {
 		l.src = src
 		l.paraID = l0.paraID
-		l.idx = l0.idx + i
-		l.nlines = l0.idx + len(lines)
+		l.idx, l.nlines = i, len(lines)
 	}
 	return lines
 }

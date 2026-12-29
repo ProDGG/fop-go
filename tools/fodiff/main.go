@@ -211,9 +211,9 @@ func (c *comparer) diff(fo string) string {
 	go func() { want <- words(ref) }()
 	g, w := words(mine), <-want
 	if d := diffWords(g, w); d != "" || !c.shapes {
-		if a, b := letters(g), letters(w); d != "" && b < a {
+		if a, b, n := letters(g), letters(w), flowLetters(fo); d != "" && b < n && n <= a {
 			c.lost = true
-			d = fmt.Sprintf("FOP loses text, %d letters of %d; %s", a-b, a, d)
+			d = fmt.Sprintf("FOP loses text, %d letters of %d; %s", n-b, n, d)
 		}
 		return d
 	}
@@ -230,6 +230,19 @@ func letters(pages [][]word) (n int) {
 		for _, w := range p {
 			n += utf8.RuneCountInString(w.text)
 		}
+	}
+	return
+}
+
+var (
+	staticRe = regexp.MustCompile(`(?s)<fo:static-content.*?</fo:static-content>`)
+	tagRe    = regexp.MustCompile(`(?s)<[^>]*>`)
+)
+
+// flowLetters counts the characters of the text in the flows of a document.
+func flowLetters(fo string) (n int) {
+	for _, f := range strings.Fields(html.UnescapeString(tagRe.ReplaceAllString(staticRe.ReplaceAllString(fo, " "), " "))) {
+		n += utf8.RuneCountInString(f)
 	}
 	return
 }

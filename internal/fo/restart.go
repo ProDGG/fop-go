@@ -55,7 +55,7 @@ func (g *flowGen) restart(seq *blockSeq, at int, lc *lctx) []*elem {
 		return kept
 	}
 	sub, k := inside(els, at, old)
-	if nb, ok := g.cur.(*block); ok && (old.resumed || started(sub, k)) {
+	if nb, ok := g.cur.(*block); ok && begun(old, sub, k) {
 		resume(old, nb, sub, k)
 	}
 	return kept
@@ -95,6 +95,30 @@ func started(els []*elem, at int) bool {
 		if els[i].isBox() {
 			return true
 		}
+	}
+	return false
+}
+
+// begun reports whether something of b lies before the break after element at,
+// maybe in an earlier sequence.
+func begun(b *block, els []*elem, at int) bool {
+	if b.resumed || started(els, at) {
+		return true
+	}
+	j := at + 1
+	for j < len(els) && !hasContentPos(els[j].pos) {
+		j++
+	}
+	if j == len(els) || len(b.kids) == 0 || b.kind == lkItem || b.kind == lkTable {
+		return false
+	}
+	next := els[j].pos.inner.lm
+	if b.kids[0] != next {
+		return true
+	}
+	if t, ok := next.(*block); ok {
+		sub, k := inside(els, at, t)
+		return begun(t, sub, k)
 	}
 	return false
 }
@@ -146,7 +170,7 @@ func resume(old, nb *block, els []*elem, at int) {
 	sub, m := inside(els, at, next)
 	switch t := next.(type) {
 	case *block:
-		if !t.resumed && !started(sub, m) {
+		if !begun(t, sub, m) {
 			return
 		}
 	case *lineRun:

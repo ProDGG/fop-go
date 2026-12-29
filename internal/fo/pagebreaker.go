@@ -323,6 +323,7 @@ type pageBreaker struct {
 	rendered  int
 	fnm       map[*Node]*footnoteBody
 	redone    bool // the last page has been laid out again
+	redoAt    int  // number of elements left when that was done last
 	prevCols  int
 	lastAt    int
 }
@@ -521,6 +522,9 @@ func (b *pageBreaker) lastPageDiffers(alg *pageBreaking, n int) bool {
 			return false
 		}
 	}
+	if b.redone && len(alg.seq.els) >= b.redoAt {
+		return false // no headway: FOP would go on forever or drop content
+	}
 	return (b.flow.finished() && !b.redone) || (b.redone && n > 1)
 }
 
@@ -547,7 +551,7 @@ func (b *pageBreaker) redoLastPage(alg *pageBreaking, pl *partPlacer, n int) int
 		}
 		b.page = b.pp.page(b.num, false)
 	}
-	b.redone = true
+	b.redone, b.redoAt = true, len(alg.seq.els)
 	return at
 }
 
