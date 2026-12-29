@@ -197,3 +197,54 @@ func resume(old, nb *block, els []*elem, at int) {
 		n.lines, n.resumed = lines, true
 	}
 }
+
+// refit prepares the item in progress for a page of another width: what
+// follows a forced break has not been laid out yet.
+func (g *flowGen) refit(lc *lctx) {
+	old, ok := g.cur.(*block)
+	if !ok || g.width == lc.refW || !(old.kind == lkBlock || old.kind == lkContainer) {
+		return
+	}
+	i := g.itemIndex(old.node)
+	if i >= len(g.items) {
+		return
+	}
+	g.i, g.cur = i, nil
+	if g.load(lc) {
+		if n, ok := g.cur.(*block); ok && old.carryOn(n) {
+			return
+		}
+	}
+	g.i, g.cur = i+1, old
+	g.root.kids = []child{old}
+}
+
+// carryOn makes nb, a new layout of b, go on where b has stopped.
+func (b *block) carryOn(nb *block) bool {
+	kids := nb.kids
+	if b.skipped > len(kids) || len(kids)-b.skipped != len(b.kids) || b.fixedH {
+		return false
+	}
+	nb.kids, nb.skipped, nb.resumed = kids[b.skipped:], b.skipped, b.resumed
+	nb.cur, nb.fin, nb.npos = b.cur, b.fin, b.npos
+	nb.bbServed, nb.fvStart = b.bbServed, b.fvStart
+	if nb.cur >= len(nb.kids) {
+		return true
+	}
+	switch k := b.kids[b.cur].(type) {
+	case *block:
+		if !k.bbServed && !k.fvStart && k.cur == 0 && !k.resumed {
+			break // not begun
+		}
+		n, ok := nb.kids[nb.cur].(*block)
+		if ok && (k.kind == lkBlock || k.kind == lkContainer) && k.carryOn(n) {
+			break
+		}
+		nb.kids[nb.cur] = k
+	case *lineRun:
+		if k.resumed {
+			nb.kids[nb.cur] = k
+		}
+	}
+	return true
+}

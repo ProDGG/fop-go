@@ -249,8 +249,9 @@ type flowGen struct {
 	cur   child
 	root  *block // owner of all positions
 	ctx   kctx
-	span  bool // the current sequence spans all columns
-	want  bool // ... the next one
+	width float64 // cur was laid out for
+	span  bool    // the current sequence spans all columns
+	want  bool    // ... the next one
 }
 
 func spansAll(n *Node) bool {
@@ -268,7 +269,7 @@ func (g *flowGen) load(lc *lctx) bool {
 		}
 		g.root.kids = nil
 		g.root.setKids([]vitem{it})
-		g.cur = g.root.kids[0]
+		g.cur, g.width = g.root.kids[0], lc.refW
 	}
 	return g.cur != nil
 }
@@ -276,6 +277,9 @@ func (g *flowGen) load(lc *lctx) bool {
 // next returns the elements up to the next forced break or change of span.
 func (g *flowGen) next(lc *lctx, first []*elem) (els []*elem, spanChange bool) {
 	els = first
+	if g.cur != nil {
+		g.refit(lc)
+	}
 	for {
 		if g.cur == nil && g.i < len(g.items) && spansAll(g.items[g.i]) != g.span {
 			g.want = !g.span

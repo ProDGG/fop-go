@@ -524,15 +524,15 @@ func (l *lineBox) render(r *renderCtx, x, y float64) {
 		h := asc + desc + d.d.p[0] + d.d.p[2] + d.d.b[0].w + d.d.b[2].w
 		w := d.x1 - d.x0
 		bx := x + d.x0
-		if d.d.bg.A > 0 {
-			r.fillRect(bx, top, w, h, d.d.bg)
-		}
 		bd := d.d.b
 		if !d.first {
 			bd[3].w = 0
 		}
 		if !d.last {
 			bd[1].w = 0
+		}
+		if d.d.bg.A > 0 { // the padding box
+			r.fillRect(bx+bd[3].w, top+bd[0].w, w-bd[3].w-bd[1].w, h-bd[0].w-bd[2].w, d.d.bg)
 		}
 		r.drawBorders(bx, top, w, h, bd, [4]int{})
 	}
