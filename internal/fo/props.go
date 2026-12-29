@@ -498,8 +498,12 @@ func EvalLength(s string, ctx *LengthCtx) (float64, error) {
 	if p.err == nil && p.pos < len(p.s) {
 		p.err = fmt.Errorf("unexpected %q in %q", p.s[p.pos:], s)
 	}
-	return v, p.err
+	return math.Trunc(v*1000+math.Copysign(1e-6, v)) / 1000, p.err
 }
+
+// fixed is a length of v units of f millipoints each; like FOP
+// (FixedLength.convert) it drops fractions of a millipoint.
+func fixed(v, f float64) float64 { return math.Trunc(v*f) / 1000 }
 
 func (p *exprParser) skipWS() {
 	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t') {
@@ -605,21 +609,25 @@ func (p *exprParser) primary() float64 {
 			unit = ""
 		}
 		switch unit {
-		case "", "pt":
+		case "":
 			return num
+		case "pt":
+			return fixed(num, 1000)
+		case "mpt":
+			return fixed(num, 1)
 		case "px":
 			if p.ctx.PxPt > 0 {
-				return num * p.ctx.PxPt
+				return fixed(num, p.ctx.PxPt*1000)
 			}
 			return num
 		case "mm":
-			return num * 72 / 25.4
+			return fixed(num, 2834.64567)
 		case "cm":
-			return num * 72 / 2.54
+			return fixed(num, 28346.4567)
 		case "in":
-			return num * 72
+			return fixed(num, 72000)
 		case "pc":
-			return num * 12
+			return fixed(num, 12000)
 		case "em":
 			return num * p.ctx.FontSize
 		case "ex":

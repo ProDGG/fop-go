@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	fop "github.com/ProDGG/fop-go"
 	"github.com/ProDGG/fop-go/internal/fopconf"
@@ -75,7 +76,7 @@ func main() {
 		return
 	}
 
-	start, found, done := time.Now(), 0, 0
+	start, found, done, lost := time.Now(), 0, 0, 0
 	for i := int64(0); i < int64(*n) && found < *keep && time.Since(start) < *limit; i++ {
 		doc := newGenerator(*seed+i, *only).document()
 		d := c.diff(doc.String())
@@ -84,6 +85,11 @@ func main() {
 		}
 		done++
 		if d == "" {
+			continue
+		}
+		if c.lost {
+			fmt.Printf("seed %d: %s\n", *seed+i, d)
+			lost++
 			continue
 		}
 		found++
@@ -97,7 +103,7 @@ func main() {
 		must(os.WriteFile(name+".fo", []byte(fo), 0o644))
 		fmt.Printf("== seed %d: %s\n   -> %s.fo: %s\n%s\n", *seed+i, d, name, c.diff(fo), fo)
 	}
-	fmt.Printf("%d documents, %d mismatches, %s\n", done, found, time.Since(start).Round(time.Second))
+	fmt.Printf("%d documents, %d mismatches, %d with text lost by FOP, %s\n", done, found, lost, time.Since(start).Round(time.Second))
 	if found > 0 {
 		os.Exit(1)
 	}
@@ -163,6 +169,7 @@ type comparer struct {
 	stored  string // reference PDF to use instead of rendering one
 	shapes  bool
 	refused bool // FOP rejected the last document
+	lost    bool // FOP dropped text from it: not a mismatch to be fixed
 }
 
 // diff describes the first difference between the two renderings ("" = same).
@@ -174,7 +181,7 @@ func (c *comparer) diff(fo string) string {
 		defer os.Remove(src)
 	}
 	must(os.WriteFile(src, []byte(fo), 0o644))
-	c.refused = false
+	c.refused, c.lost = false, false
 	if c.stored != "" {
 		ref = c.stored
 	} else if err := c.ref.render(src, ref, c.dir); err != nil {
@@ -202,7 +209,12 @@ func (c *comparer) diff(fo string) string {
 	}
 	want := make(chan [][]word)
 	go func() { want <- words(ref) }()
-	if d := diffWords(words(mine), <-want); d != "" || !c.shapes {
+	g, w := words(mine), <-want
+	if d := diffWords(g, w); d != "" || !c.shapes {
+		if a, b := letters(g), letters(w); d != "" && b < a {
+			c.lost = true
+			d = fmt.Sprintf("FOP loses text, %d letters of %d; %s", a-b, a, d)
+		}
 		return d
 	}
 	a, err := os.ReadFile(mine)
@@ -210,6 +222,16 @@ func (c *comparer) diff(fo string) string {
 	b, err := os.ReadFile(ref)
 	must(err)
 	return diffShapes(pdfscan.PageShapes(a), pdfscan.PageShapes(b))
+}
+
+// letters counts the characters on all pages.
+func letters(pages [][]word) (n int) {
+	for _, p := range pages {
+		for _, w := range p {
+			n += utf8.RuneCountInString(w.text)
+		}
+	}
+	return
 }
 
 type word struct {

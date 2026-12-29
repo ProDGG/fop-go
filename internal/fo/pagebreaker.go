@@ -360,7 +360,7 @@ func (b *pageBreaker) breakTo(cls int, emptyContent bool) {
 		b.page.addSpan(cls == clsAll)
 		b.spanAll = cls == clsAll
 		return
-	case clsColumn, clsAuto, clsPage, clsLine, clsUnset:
+	case clsColumn, clsAuto, clsPage, clsUnset: // clsLine ends a page
 		if b.page.pm.body.columns > 1 && len(b.page.span().flows) == 1 {
 			b.checkOnly()
 			b.newPage(false)

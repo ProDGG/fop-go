@@ -176,7 +176,7 @@ func (lc *lctx) boxProps(n *Node, b *block, cw float64) {
 	if id := n.Props["id"]; id != "" {
 		b.ids = append(b.ids, id)
 	}
-	switch v := n.Props["display-align"]; v {
+	switch v := n.Get("display-align"); v {
 	case "center", "after":
 		b.displayAlign = v
 	}
