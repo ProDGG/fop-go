@@ -373,8 +373,8 @@ func (lc *lctx) layoutCell(t *table, c *cellInfo, S, E float64) {
 	}
 	cb.left = pt(bs) + cb.p[3]
 	cb.width = w - pt(bs+be) - cb.p[3] - cb.p[1] // content width
-	inner := max(cb.width, 1)
-	lcc := &lctx{e: e, refW: inner, refH: lc.refH, S: S, E: E, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fnW: lc.fnW, fnm: lc.fnm}
+	inner := max(cb.width, 0)
+	lcc := &lctx{e: e, refW: inner, refH: lc.refH, S: S, E: E, inPart: true, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fnW: lc.fnW, fnm: lc.fnm}
 	bb := lcc.newBlockBuilder(c.node)
 	bb.process(c.node.Children)
 	bb.flush()

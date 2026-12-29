@@ -881,6 +881,7 @@ func (s *stepper) lastStepOfRow(step int) int {
 type tableFrag struct {
 	frag
 	ops []func(r *renderCtx, x, y float64)
+	in  []*frag // the cells
 }
 
 func (f *tableFrag) render(r *renderCtx, ox, y float64) {
@@ -1176,6 +1177,7 @@ func (p *rowPainter) cell(c *cellInfo, start, end, rowH, before, after int) {
 		as = append(as, childAreas(cb, ps, p.adj)...)
 	}
 	f.kids, _ = stack(as, 0)
+	p.f.in = append(p.f.in, f)
 	p.paint(c, f, y, top, r0, r1, rowH, before, after)
 }
 

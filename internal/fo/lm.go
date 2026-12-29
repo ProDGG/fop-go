@@ -182,7 +182,8 @@ func (b *block) breakBefore() int {
 		return k
 	}
 	if b.cur < len(b.kids) {
-		if c, ok := b.kids[b.cur].(*block); ok {
+		// FOP does not look into a list-block (it is no BreakOpportunity)
+		if c, ok := b.kids[b.cur].(*block); ok && !(c.kind == lkBlock && c.node != nil && c.node.Name == "list-block") {
 			k = compareBreaks(k, c.breakBefore())
 		}
 	}
@@ -700,14 +701,15 @@ type contained struct {
 	total int
 }
 
-func endSequence(els []*elem) *blockSeq {
+// endSequence closes the elements up to a forced break at brk (nil: the end).
+func endSequence(els []*elem, brk *pos) *blockSeq {
 	for len(els) > 0 && !els[len(els)-1].isBox() {
 		els = els[:len(els)-1]
 	}
 	if len(els) == 0 {
 		return nil
 	}
-	return &blockSeq{els: append(els, infPenalty(), &elem{kind: eGlue, st: 10000000}, &elem{kind: ePen, pen: -kInfinite, cls: clsUnset}), ignoreEnd: 3}
+	return &blockSeq{els: append(els, infPenalty(), &elem{kind: eGlue, st: 10000000}, &elem{kind: ePen, pen: -kInfinite, cls: clsUnset, pos: brk}), ignoreEnd: 3}
 }
 
 // contain lays out the children of b in a height of bpd.
@@ -721,7 +723,7 @@ func (b *block) contain(bpd int, auto bool) *contained {
 		}
 	}
 	res := &contained{b: b, align: b.displayAlign}
-	if res.seq = endSequence(resolveElements(els)); res.seq == nil {
+	if res.seq = endSequence(resolveElements(els), nil); res.seq == nil {
 		return res
 	}
 	res.alg = &pageBreaking{seq: res.seq, width: bpd, autoH: auto, favorSingle: b.kind == lkContainer}

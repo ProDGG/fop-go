@@ -15,7 +15,7 @@ type lctx struct {
 	refH    float64 // height of the containing region (0 if unknown)
 	pctH    float64 // height of the parent area for percentages (0: it depends on the content)
 	S, E    float64 // content-box start/end indents (absolute within the reference area)
-	inPart  bool    // directly inside a list-item-label or -body
+	inPart  bool    // directly inside a table-cell, list-item-label or -body
 	ox      float64 // where the parent's content box starts; 0 in a new reference area even when S is inherited
 	pageNum int
 	pageFmt string
@@ -225,10 +225,10 @@ func (lc *lctx) indents(n *Node, b *block) (S, E float64) {
 	E = derive("margin-right", n.Props["\x00mr"] != "", mr, b.p[1], b.b[1].w, lc.E, baseE, "end-indent")
 	b.left = S - b.p[3] - b.b[3].w - lc.ox
 	b.width = lc.refW - S - E + b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
-	if lc.refW-S-E < 1 {
+	if lc.refW-S-E < 0 {
 		lc.e.warn("<fo:%s>: no horizontal room left (indents exceed the available width)", n.Name)
-		E = lc.refW - S - 1
-		b.width = 1 + b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
+		E = lc.refW - S
+		b.width = b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
 	}
 	return
 }
@@ -421,6 +421,15 @@ func (bb *blockBuilder) anchor(c *Node) {
 	}
 }
 
+func emptyInline(n *Node) bool {
+	for _, c := range n.Children {
+		if c.Name != "inline" || !emptyInline(c) {
+			return false
+		}
+	}
+	return true
+}
+
 func (bb *blockBuilder) node(c *Node) {
 	lc := bb.lc
 	ib := bb.ib
@@ -445,6 +454,10 @@ func (bb *blockBuilder) node(c *Node) {
 			return
 		}
 		if c.Name == "inline" {
+			if emptyInline(c) { // no area: its border and padding take no room either
+				ib.flushSpace(e.styleFor(c))
+				return
+			}
 			if d := lc.inlineDecorOf(c); d != nil {
 				st := e.styleFor(c)
 				ib.flushSpace(st)
@@ -629,6 +642,7 @@ func (lc *lctx) layoutListItem(n *Node) vitem {
 	S, E := lc.indents(n, b)
 	lc2 := *lc
 	lc2.S, lc2.E, lc2.ox, lc2.pctH = S, E, S, 0
+	lc2.listS = S
 	lc2.inPart = n.Name == "list-item-label" || n.Name == "list-item-body"
 	for i, name := range []string{"list-item-label", "list-item-body"} {
 		c := n.Find(name)

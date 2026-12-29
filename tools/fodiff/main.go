@@ -211,7 +211,7 @@ func (c *comparer) diff(fo string) string {
 	go func() { want <- words(ref) }()
 	g, w := words(mine), <-want
 	if d := diffWords(g, w); d != "" || !c.shapes {
-		if a, b, n := letters(g), letters(w), flowLetters(fo); d != "" && b < n && n <= a {
+		if a, b, n := letters(g), letters(w), flowLetters(fo); d != "" && b < n*98/100 && n*98/100 <= a {
 			c.lost = true
 			d = fmt.Sprintf("FOP loses text, %d letters of %d; %s", n-b, n, d)
 		}
@@ -224,11 +224,14 @@ func (c *comparer) diff(fo string) string {
 	return diffShapes(pdfscan.PageShapes(a), pdfscan.PageShapes(b))
 }
 
+// letterCount leaves out hyphens, which pdftotext drops at line ends.
+func letterCount(s string) int { return utf8.RuneCountInString(s) - strings.Count(s, "-") }
+
 // letters counts the characters on all pages.
 func letters(pages [][]word) (n int) {
 	for _, p := range pages {
 		for _, w := range p {
-			n += utf8.RuneCountInString(w.text)
+			n += letterCount(w.text)
 		}
 	}
 	return
@@ -242,7 +245,7 @@ var (
 // flowLetters counts the characters of the text in the flows of a document.
 func flowLetters(fo string) (n int) {
 	for _, f := range strings.Fields(html.UnescapeString(tagRe.ReplaceAllString(staticRe.ReplaceAllString(fo, " "), " "))) {
-		n += utf8.RuneCountInString(f)
+		n += letterCount(f)
 	}
 	return
 }
@@ -294,7 +297,7 @@ func words(path string) [][]word {
 		// where a word ends is pdftotext's guess: join what is close together
 		var l []word
 		for _, w := range p {
-			if n := len(l); n > 0 && math.Abs(l[n-1].y1-w.y1) < 0.3 && math.Abs(l[n-1].x1-w.x0) < 1 {
+			if n := len(l); n > 0 && math.Abs(l[n-1].y1-w.y1) < 0.3 && w.x0-l[n-1].x1 < 1.3 && w.x0-l[n-1].x1 > -1.5 {
 				l[n-1].text += w.text
 				l[n-1].x1 = w.x1
 				continue

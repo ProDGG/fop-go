@@ -426,7 +426,9 @@ func (b *pageBreaker) sequence(startOn int, first []*elem) (seq *blockSeq, next 
 			b.separator()
 		}
 	}
+	var brk *pos
 	if last := els[len(els)-1]; last.forced() {
+		brk = last.pos
 		els = els[:len(els)-1]
 		if next = last.cls; next == clsPage {
 			next = clsAny
@@ -435,7 +437,7 @@ func (b *pageBreaker) sequence(startOn int, first []*elem) (seq *blockSeq, next 
 			els = nil
 		}
 	}
-	if seq = endSequence(els); seq != nil {
+	if seq = endSequence(els, brk); seq != nil {
 		seq.startOn = startOn
 	}
 	return seq, next
@@ -715,6 +717,9 @@ func repeatedNotes(as []area) (head, foot [][]*elem) {
 	walk = func(v vitem) {
 		switch t := v.(type) {
 		case *tableFrag:
+			for _, c := range t.in {
+				walk(c)
+			}
 			head, foot = append(head, t.notes...), append(foot, t.late...)
 		case *frag:
 			for _, k := range t.kids {

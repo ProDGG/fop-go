@@ -603,7 +603,7 @@ func (r *renderCtx) drawLineText(l *lineBox, x, y float64) {
 				// keep a real space glyph in the text run (also across style changes) so
 				// the text stays searchable; the glue width is made up with an adjustment
 				gid := curFont.GlyphIndex(' ')
-				adv := float64(curFont.Advance(gid)) * curStyle.size / float64(curFont.UnitsPerEm)
+				adv := pt(charMpt(curFont, gid, mpt(curStyle.size)))
 				glyphs = append(glyphs, pdf.Glyph{GID: gid, Rune: ' ', Extra: it.w - adv})
 				end = it.x + it.w
 			} else {
