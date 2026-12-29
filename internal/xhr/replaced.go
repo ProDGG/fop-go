@@ -93,8 +93,8 @@ func (c *ImageCache) get(uri string) *Image {
 	if err != nil {
 		if c.Warn != nil {
 			name := uri
-			if len(name) > 60 {
-				name = name[:60] + "..."
+			if rs := []rune(name); len(rs) > 60 {
+				name = string(rs[:60]) + "..."
 			}
 			c.Warn(fmt.Sprintf("image %q: %v", name, err))
 		}

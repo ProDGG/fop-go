@@ -14,10 +14,11 @@ import (
 type Shape [4]float64
 
 // Content is what a page shows, without anything beside the sheet: the texts
-// from top to bottom and the shapes in painting order.
+// from top to bottom, the shapes and the images in painting order.
 type Content struct {
 	Texts  []Text
 	Shapes []Shape
+	Images []Shape
 }
 
 // eps is the tolerance of comparisons in points.
@@ -35,7 +36,14 @@ func Read(pdf []byte) []Content {
 	var pages []Content
 	for _, s := range Streams(pdf) {
 		var c Content
-		for _, t := range Run(s) {
+		texts, images := interpret(s)
+		on := func(r Shape) bool { return r[0] < w && r[2] > 0 && r[1] < h && r[3] > 0 }
+		for _, r := range images {
+			if on(r) {
+				c.Images = append(c.Images, r)
+			}
+		}
+		for _, t := range texts {
 			if t.X < w && t.Y > -t.Size && t.Y < h+t.Size {
 				c.Texts = append(c.Texts, t)
 			}
@@ -48,7 +56,7 @@ func Read(pdf []byte) []Content {
 			return a.X < b.X
 		})
 		for _, r := range Shapes(s) {
-			if r[0] < w && r[2] > 0 && r[1] < h && r[3] > 0 {
+			if on(r) {
 				c.Shapes = append(c.Shapes, r)
 			}
 		}
@@ -110,15 +118,20 @@ func Diff(got, want []Content) string {
 		if len(g.Texts) != len(w.Texts) {
 			return fmt.Sprintf("page %d: %d text operations, want %d", p+1, len(g.Texts), len(w.Texts))
 		}
-		for i := 0; i < len(g.Shapes) && i < len(w.Shapes); i++ {
-			for k := range g.Shapes[i] {
-				if differ(g.Shapes[i][k], w.Shapes[i][k]) {
-					return fmt.Sprintf("page %d: shape %d %.2f, want %.2f", p+1, i, g.Shapes[i], w.Shapes[i])
+		for _, k := range []struct {
+			name      string
+			got, want []Shape
+		}{{"shape", g.Shapes, w.Shapes}, {"image", g.Images, w.Images}} {
+			for i := 0; i < len(k.got) && i < len(k.want); i++ {
+				for j := range k.got[i] {
+					if differ(k.got[i][j], k.want[i][j]) {
+						return fmt.Sprintf("page %d: %s %d %.2f, want %.2f", p+1, k.name, i, k.got[i], k.want[i])
+					}
 				}
 			}
-		}
-		if len(g.Shapes) != len(w.Shapes) {
-			return fmt.Sprintf("page %d: %d shapes, want %d", p+1, len(g.Shapes), len(w.Shapes))
+			if len(k.got) != len(k.want) {
+				return fmt.Sprintf("page %d: %d %ss, want %d", p+1, len(k.got), k.name, len(k.want))
+			}
 		}
 	}
 	return ""
@@ -134,6 +147,9 @@ func Format(pages []Content) string {
 		}
 		for _, r := range p.Shapes {
 			fmt.Fprintf(&sb, "s %.2f %.2f %.2f %.2f\n", r[0], r[1], r[2], r[3])
+		}
+		for _, r := range p.Images {
+			fmt.Fprintf(&sb, "i %.2f %.2f %.2f %.2f\n", r[0], r[1], r[2], r[3])
 		}
 	}
 	return sb.String()
@@ -156,10 +172,13 @@ func Parse(s string) []Content {
 			v[i], _ = strconv.ParseFloat(f[i+1], 64)
 		}
 		p := &pages[len(pages)-1]
-		if f[0] == "t" {
+		switch f[0] {
+		case "t":
 			p.Texts = append(p.Texts, Text{X: v[0], Y: v[1], Size: v[2]})
-		} else {
+		case "s":
 			p.Shapes = append(p.Shapes, v)
+		case "i":
+			p.Images = append(p.Images, v)
 		}
 	}
 	return pages

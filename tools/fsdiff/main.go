@@ -224,7 +224,7 @@ func (c *comparer) diff(html string) string {
 	}
 	ch := make(chan result, 1)
 	go func() {
-		p, err := xhr.Render(doc, xhr.Options{Fonts: c.fonts, MaxPages: 2000})
+		p, err := xhr.Render(doc, xhr.Options{Fonts: c.fonts, MaxPages: 2000, MarginBlanks: true})
 		ch <- result{p, err}
 	}()
 	var got []byte

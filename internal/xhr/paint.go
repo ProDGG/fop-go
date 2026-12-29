@@ -37,6 +37,8 @@ type painter struct {
 	clipStack []Rect
 	inMargin  bool // painting a page margin box
 
+	marginBlanks bool // Options.MarginBlanks
+
 	linkSeen map[string]bool
 	color    RGB
 	fillSet  bool
@@ -497,7 +499,7 @@ func (p *painter) paintBackground(b *Box) {
 		return
 	}
 	bounds, _ := p.limitedBorderEdge(b)
-	p.paintBackground0(b.Style, bounds, b.paintingBorderEdge())
+	p.paintBackground0(b.Style, bounds, b.paintingBorderEdge(), b.Style.Border())
 	if b.Kind == KInline || b.Kind == KBlock || b.Kind == KAnon {
 		p.processLink(b)
 	}
@@ -517,14 +519,18 @@ func (p *painter) paintCellBackgroundStack(cell *Box) {
 	section := row.parent
 	// column background
 	if col := table.colElement(cell.col); col != nil {
-		p.paintBackground0(col.style, bounds, bounds)
+		e := table.contentAreaEdge(table.absX, table.absY)
+		hs, vs := table.Style.BorderHSpacing(), table.Style.BorderVSpacing()
+		e.X += table.columnPos[table.colToEffCol(cell.col)] + hs
+		e.Y, e.H = e.Y+vs, e.H-2*vs
+		p.paintBackground0(col.style, bounds, e, cell.Style.Border())
 	}
 	hs, vs := table.Style.BorderHSpacing(), table.Style.BorderVSpacing()
 	c := section.paintingBorderEdge()
-	p.paintBackground0(section.Style, bounds, Rect{c.X + hs, c.Y + vs, c.W - 2*hs, c.H - vs})
+	p.paintBackground0(section.Style, bounds, Rect{c.X + hs, c.Y + vs, c.W - 2*hs, c.H - vs}, section.Style.Border())
 	c = row.paintingBorderEdge()
-	p.paintBackground0(row.Style, bounds, Rect{c.X + hs, c.Y, c.W - 2*hs, c.H})
-	p.paintBackground0(cell.Style, bounds, cell.paintingBorderEdge())
+	p.paintBackground0(row.Style, bounds, Rect{c.X + hs, c.Y, c.W - 2*hs, c.H}, row.Style.Border())
+	p.paintBackground0(cell.Style, bounds, cell.paintingBorderEdge(), cell.Style.Border())
 }
 
 // fillBackground is AbstractOutputDevice.paintBackground's colour fill: the
@@ -552,25 +558,33 @@ func (p *painter) fillBackground(c *RGB, r Rect) {
 	p.fillPoly(c, [][2]float64{{fx0, fy0}, {fx0, fy1}, {fx1, fy1}, {fx1, fy0}})
 }
 
-func (p *painter) paintBackground0(st *Style, bounds, container Rect) {
+func (p *painter) paintBackground0(st *Style, bounds, container Rect, border *BorderSet) {
 	bg := st.Color("background-color")
 	if bg != nil {
 		p.fillBackground(bg, bounds)
 	}
 	if st.first("background-image").Kind == VURI {
-		p.paintBackgroundImage(st, bounds, container)
+		p.paintBackgroundImage(st, bounds, container, border)
 	}
 }
 
-func (p *painter) paintBackgroundImage(st *Style, bounds, container Rect) {
-	uri := st.first("background-image").Str
-	img := p.d.images.get(uri)
+// paintBackgroundImage is the image part of AbstractOutputDevice.paintBackground0.
+func (p *painter) paintBackgroundImage(st *Style, bounds, container Rect, border *BorderSet) {
+	img := p.d.images.get(st.first("background-image").Str)
 	if img == nil || img.width() == 0 || img.height() == 0 {
 		return
 	}
-	// only the common no-scaling case is supported; tiles are clipped to the bounds
+	area := intersectRect(p.clip, bounds)
+	if area.W <= 0 || area.H <= 0 {
+		return
+	}
+	scaleBackground(st, container, img)
+	w, h := img.width(), img.height()
+	if w <= 0 || h <= 0 {
+		return
+	}
 	p.page.Save()
-	p.clipRect(bounds)
+	p.clipRect(area)
 	pos := st.value("background-position").vals
 	calc := func(v Value, boundsDim, imgDim int) int {
 		if v.Kind == VPercent {
@@ -579,47 +593,63 @@ func (p *painter) paintBackgroundImage(st *Style, bounds, container Rect) {
 		}
 		return int(st.calcLength("background-position", v, 0))
 	}
-	xoff := container.X + calc(pos[0], container.W, img.width())
-	yoff := container.Y + calc(pos[1], container.H, img.height())
+	x := container.X + int(border.Left) + calc(pos[0], container.W, w)
+	y := container.Y + int(border.Top) + calc(pos[1], container.H, h)
 	rep := st.Ident("background-repeat")
-	hr := rep == "repeat" || rep == "repeat-x"
-	vr := rep == "repeat" || rep == "repeat-y"
-	adj := func(target, cur, dim int) int {
-		r := cur
-		if r > target {
-			for r > target {
-				r -= dim
-			}
-		} else if r < target {
-			for r < target {
-				r += dim
-			}
-			if r != target {
-				r -= dim
-			}
+	right, bottom := x+1, y+1
+	// the first tile starts at or before the edge
+	adjust := func(target, cur, dim int) int {
+		d := (cur - target) % dim
+		if d > 0 {
+			d -= dim
 		}
-		return r
+		return target + d
 	}
-	switch {
-	case !hr && !vr:
-		p.drawImage(img, xoff, yoff)
-	case hr && vr:
-		for x := adj(bounds.X, xoff, img.width()); x < bounds.X+bounds.W; x += img.width() {
-			for y := adj(bounds.Y, yoff, img.height()); y < bounds.Y+bounds.H; y += img.height() {
-				p.drawImage(img, x, y)
+	if rep == "repeat" || rep == "repeat-x" {
+		x, right = adjust(bounds.X, x, w), bounds.X+bounds.W
+	}
+	if rep == "repeat" || rep == "repeat-y" {
+		y, bottom = adjust(bounds.Y, y, h), bounds.Y+bounds.H
+	}
+	if rep == "repeat" || (Rect{x, y, w, h}).Intersects(bounds) {
+		for tx := x; tx < right; tx += w {
+			for ty := y; ty < bottom; ty += h {
+				// tiles outside the visible area only make the file larger
+				if (Rect{tx, ty, w, h}).Intersects(area) {
+					p.drawImage(img, tx, ty)
+				}
 			}
-		}
-	case hr:
-		for x := adj(bounds.X, xoff, img.width()); x < bounds.X+bounds.W; x += img.width() {
-			p.drawImage(img, x, yoff)
-		}
-	default:
-		for y := adj(bounds.Y, yoff, img.height()); y < bounds.Y+bounds.H; y += img.height() {
-			p.drawImage(img, xoff, y)
 		}
 	}
 	p.page.Restore()
 	p.fillSet = false
+}
+
+// scaleBackground applies background-size.
+func scaleBackground(st *Style, container Rect, img *Image) {
+	size := st.value("background-size").vals
+	if len(size) == 1 && (size[0].Str == "cover" || size[0].Str == "contain") {
+		tall := int(float64(img.height())*float64(container.W)/float64(img.width())) > container.H
+		if tall == (size[0].Str == "contain") {
+			img.scale(-1, container.H)
+		} else {
+			img.scale(container.W, -1)
+		}
+		return
+	}
+	if len(size) != 2 || size[0].Kind == VIdent && size[1].Kind == VIdent {
+		return
+	}
+	dim := func(v Value, bounds int) int {
+		switch v.Kind {
+		case VIdent:
+			return -1
+		case VPercent:
+			return int(javaRound(float32(bounds) * (float32(v.Num) / 100)))
+		}
+		return int(st.calcLength("background-size", v, 0))
+	}
+	img.scale(dim(size[0], container.W), dim(size[1], container.H))
 }
 
 func (p *painter) clipRect(r Rect) {
@@ -969,7 +999,10 @@ func (p *painter) paintInlineContent(lines []*Box, ranges []boxRange) {
 		case KInline:
 			p.paintInlineBox(b)
 		default:
-			// inline-block / inline-table
+			// inline-block / inline-table / image
+			if !b.Style.IsVisible() {
+				continue
+			}
 			cl := b.containingLayer
 			if cl == nil {
 				cl = p.layer
@@ -1100,7 +1133,7 @@ func (p *painter) drawString(f *FSFont, col *RGB, s string, x, y float64, info *
 	}
 	// whitespace-only runs in margin boxes (e.g. the blank after the logo in the
 	// running header) are not drawn by the reference output
-	if p.inMargin && strings.Trim(s, " ") == "" {
+	if p.inMargin && !p.marginBlanks && strings.Trim(s, " ") == "" {
 		return
 	}
 	if col != nil {

@@ -199,9 +199,6 @@ func (g *generator) document() *document {
 		for _, b := range []string{"top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right", "left-middle", "right-top"} {
 			if g.p(25) {
 				content := g.pick(`"Page " counter(page)`, `counter(page) " / " counter(pages)`, `"header"`, `"two words"`)
-				if strings.HasPrefix(b, "left") || strings.HasPrefix(b, "right") {
-					content = "counter(page)" // white space at line ends is left out by the engine
-				}
 				st := g.pick("", "font-size: 8pt;", "vertical-align: top;", "text-align: right;", "border-top: 1px solid red;", "font-family: Arial;")
 				d.boxes = append(d.boxes, fmt.Sprintf("@%s { content: %s; %s }", b, content, st))
 			}
@@ -307,7 +304,8 @@ func (g *generator) boxStyle(n *node) {
 	}
 	if g.on["background"] && g.on["image"] && g.p(20) {
 		add("background-image: url(data:image/png;base64," + pngData + "); background-repeat: " + g.pick("repeat", "no-repeat", "repeat-x", "repeat-y") +
-			"; background-position: " + g.pick("0 0", "right bottom", "50% 50%", "10px 5px"))
+			"; background-position: " + g.pick("0 0", "right bottom", "50% 50%", "10px 5px") +
+			g.pick("", "", "; background-size: 20px auto", "; background-size: 50% 30%", "; background-size: cover", "; background-size: contain"))
 	}
 	if g.on["align"] && g.p(35) {
 		add("text-align: " + g.pick("left", "right", "center", "justify"))
@@ -330,7 +328,7 @@ func (g *generator) boxStyle(n *node) {
 	}
 }
 
-const pngData = "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAEUlEQVR4nGP4z8CAFzHgBcMXAC1LMc97KQ1BAAAAAElFTkSuQmCC"
+const pngData = "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAXElEQVR4nBXMQRUAIRRCUWpYgxrWoIY1qPFrvBo2mZEl94AklrDYIuKIihGIKySzjM02McfUjMFc/xxWcNgh4YSGCYSbn8sqLruknNIyhXL7M6z3xH4DzusZXi58flNQknUkoXgAAAAASUVORK5CYII="
 
 func (g *generator) inlines(n *node, max int) {
 	n.kids = append(n.kids, g.words(max))

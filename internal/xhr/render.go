@@ -31,6 +31,9 @@ type Options struct {
 	// MaxPages stops layout with pdf.ErrPageLimit once the document needs
 	// more pages (0 = unlimited).
 	MaxPages int
+	// MarginBlanks draws white space at line ends in page margin boxes, which
+	// Flying Saucer does and the reference reports do not. It is invisible.
+	MarginBlanks bool
 }
 
 // FontData is a font file to register.
@@ -124,7 +127,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 	if pdoc.Info.Producer == "" {
 		pdoc.Info.Producer = "fop-go (Flying Saucer compatible renderer)"
 	}
-	pn := &painter{d: d, lc: lc, pdoc: pdoc, dpp: float64(ctx.DotsPerPoint), fonts: map[*FontDesc]*pdf.Font{}, imgs: map[*Image]*pdf.Image{}, linkSeen: map[string]bool{}}
+	pn := &painter{marginBlanks: opts.MarginBlanks, d: d, lc: lc, pdoc: pdoc, dpp: float64(ctx.DotsPerPoint), fonts: map[*FontDesc]*pdf.Font{}, imgs: map[*Image]*pdf.Image{}, linkSeen: map[string]bool{}}
 	main := d.mainLayer
 	main.assignPagePaintingPositions()
 	count := len(main.pages)

@@ -102,6 +102,12 @@ func BlankStrings(stream []byte) []byte {
 
 // Run interprets one content stream.
 func Run(stream []byte) []Text {
+	texts, _ := interpret(stream)
+	return texts
+}
+
+// interpret returns the texts and the bounding boxes of the images that are not clipped away.
+func interpret(stream []byte) (texts []Text, images []Shape) {
 	toks := tokRe.FindAll(BlankStrings(stream), -1)
 	ctm := [6]float64{1, 0, 0, 1, 0, 0}
 	tm := ctm
@@ -124,14 +130,41 @@ func Run(stream []byte) []Text {
 		}
 		return a
 	}
+	// the bounding box of the clip area, to leave out images nobody can see
+	clip := Shape{-1e9, -1e9, 1e9, 1e9}
+	var clips, path []Shape
+	clipping := false
+	point := func(x, y float64) {
+		px, py := x*ctm[0]+y*ctm[2]+ctm[4], x*ctm[1]+y*ctm[3]+ctm[5]
+		path = append(path, Shape{px, py, px, py})
+	}
 	for _, t := range toks {
 		switch string(t) {
+		case "m", "l":
+			point(num(2), num(1))
+		case "re":
+			point(num(4), num(3))
+			point(num(4)+num(2), num(3)+num(1))
+		case "W", "W*":
+			clipping = true
+		case "n", "f", "f*", "S", "s", "B", "b":
+			if clipping && len(path) > 0 {
+				b := path[0]
+				for _, q := range path[1:] {
+					b = Shape{min(b[0], q[0]), min(b[1], q[1]), max(b[2], q[2]), max(b[3], q[3])}
+				}
+				clip = Shape{max(b[0], clip[0]), max(b[1], clip[1]), min(b[2], clip[2]), min(b[3], clip[3])}
+			}
+			path, clipping = nil, false
 		case "q":
 			stack = append(stack, ctm)
+			clips = append(clips, clip)
 		case "Q":
 			if len(stack) > 0 {
 				ctm = stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
+				clip = clips[len(clips)-1]
+				clips = clips[:len(clips)-1]
 			}
 		case "cm":
 			ctm = mul(six(), ctm)
@@ -151,6 +184,13 @@ func Run(stream []byte) []Text {
 		case "Tj", "TJ":
 			m := mul(tm, ctm)
 			out = append(out, Text{m[4], m[5], size, m})
+		case "Do":
+			b := Shape{
+				min(ctm[4], ctm[4]+ctm[0]), min(ctm[5], ctm[5]+ctm[3]),
+				max(ctm[4], ctm[4]+ctm[0]), max(ctm[5], ctm[5]+ctm[3])}
+			if b[0] < clip[2]-eps && b[2] > clip[0]+eps && b[1] < clip[3]-eps && b[3] > clip[1]+eps {
+				images = append(images, b)
+			}
 		case "ET":
 			intext = false
 		}
@@ -159,7 +199,7 @@ func Run(stream []byte) []Text {
 			st = st[len(st)-12:]
 		}
 	}
-	return out
+	return out, images
 }
 
 // Pages returns the text operations of every page content stream.
