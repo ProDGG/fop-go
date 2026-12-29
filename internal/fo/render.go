@@ -33,6 +33,12 @@ type renderCtx struct {
 	links   *[]pendingLink
 }
 
+type border struct {
+	w     float64
+	style string
+	c     Color
+}
+
 type rect struct{ x, y, w, h float64 }
 
 func (r *renderCtx) py(y float64) float64 { return r.pageH - y }
@@ -109,124 +115,111 @@ func (e *Engine) pdfImage(doc *pdf.Document, id *imageData) *pdf.Image {
 	return doc.AddImage(id.src, &cp)
 }
 
-// drawBorders paints the four border bands of a box. When centered is true the
-// bands are centred on the box edges (collapsed table borders).
-func (r *renderCtx) drawBorders(x, y, w, h float64, b [4]border, centered bool) {
-	// top, right, bottom, left
-	sideRect := func(i int) (float64, float64, float64, float64) {
-		bw := b[i].w
-		off := 0.0
-		if centered {
-			off = bw / 2
-		}
-		switch i {
-		case 0:
-			return x - off, y - off, w + 2*off, bw
-		case 1:
-			return x + w - bw + off, y + b[0].w - off, bw, h - b[0].w - b[2].w + 2*off
-		case 2:
-			return x - off, y + h - bw + off, w + 2*off, bw
-		}
-		return x - off, y + b[0].w - off, bw, h - b[0].w - b[2].w + 2*off
-	}
-	for i := 0; i < 4; i++ {
-		if b[i].w <= 0 || b[i].style == "none" || b[i].style == "hidden" || b[i].c.A == 0 {
-			continue
-		}
-		bx, by, bw, bh := sideRect(i)
-		if bw <= 0 || bh <= 0 {
-			continue
-		}
-		c := b[i].c
-		switch b[i].style {
-		case "dashed", "dotted":
-			r.styledLine(bx, by, bx+bw, by+bh, i%2 == 0, b[i].style, c)
-		case "double":
-			third := b[i].w / 3
-			if i%2 == 0 {
-				r.fillRect(bx, by, bw, third, c)
-				r.fillRect(bx, by+bh-third, bw, third, c)
-			} else {
-				r.fillRect(bx, by, third, bh, c)
-				r.fillRect(bx+bw-third, by, third, bh, c)
-			}
-		default:
-			if centered {
-				// FOP strokes these as lines clipped to the border area
-				r.pg.Save()
-				r.pg.Rect(bx, r.py(by+bh), bw, bh)
-				r.pg.Clip()
-				r.pg.StrokeRGB(c.R, c.G, c.B)
-				if bw >= bh {
-					r.pg.LineWidth(bh)
-					r.pg.MoveTo(bx, r.py(by+bh/2))
-					r.pg.LineTo(bx+bw, r.py(by+bh/2))
-				} else {
-					r.pg.LineWidth(bw)
-					r.pg.MoveTo(bx+bw/2, r.py(by))
-					r.pg.LineTo(bx+bw/2, r.py(by+bh))
-				}
-				r.pg.Stroke()
-				r.pg.Restore()
-			} else {
-				r.solidSide(i, x, y, w, h, b, c)
+// border modes (BorderProps.Mode)
+const (
+	brSeparate = iota
+	brInner    // collapsed, inside the table: each side paints its half
+	brOuter    // collapsed, at the edge of the table
+)
+
+// drawBorders paints the four sides of the border box x, y, w, h the way Apache
+// FOP's BorderPainter does: every side is a line clipped to a trapezoid.
+func (r *renderCtx) drawBorders(x, y, w, h float64, b [4]border, mode [4]int) {
+	var bw, cl [4]float64 // top, right, bottom, left
+	any := false
+	for i := range b {
+		if b[i].w > 0 && b[i].style != "none" && b[i].style != "hidden" && b[i].style != "" {
+			bw[i] = b[i].w
+			any = true
+			if mode[i] != brSeparate {
+				cl[i] = pt(mpt(bw[i]) / 2)
 			}
 		}
 	}
+	if !any {
+		return
+	}
+	x0, y0 := x+cl[3], y+cl[0]
+	x1, y1 := x+w-cl[1], y+h-cl[2]
+	for i := range b {
+		if bw[i] <= 0 {
+			continue
+		}
+		prev, next := (i+3)%4, (i+1)%4 // the sides met at the start and at the end of this one
+		if i >= 2 {
+			prev, next = next, prev
+		}
+		horz := i%2 == 0
+		s0, s1 := x0, x1 // along the side, at the clip edge
+		if !horz {
+			s0, s1 = y0, y1
+		}
+		i0, i1 := s0, s1 // ... at the inner edge
+		if bw[prev] > 0 {
+			i0 += bw[prev] - cl[prev]
+		}
+		if bw[next] > 0 {
+			i1 -= bw[next] - cl[next]
+		}
+		sign := 1.0 // direction from the outer to the inner edge
+		clip := map[int]float64{0: y0, 1: x1, 2: y1, 3: x0}[i]
+		if i == 1 || i == 2 {
+			sign = -1
+		}
+		outer := clip - sign*cl[i]
+		inner := outer + sign*bw[i]
+		a0, a1 := s0, s1
+		r.pg.Save()
+		pts := [][2]float64{{s0, clip}}
+		if mode[i] == brOuter {
+			if mode[prev] == brOuter {
+				a0 -= cl[prev]
+			}
+			if mode[next] == brOuter {
+				a1 += cl[next]
+			}
+			pts = append(pts, [2]float64{a0, outer}, [2]float64{a1, outer})
+		}
+		pts = append(pts, [2]float64{s1, clip}, [2]float64{i1, inner}, [2]float64{i0, inner})
+		for k, q := range pts {
+			if !horz {
+				q[0], q[1] = q[1], q[0]
+			}
+			if k == 0 {
+				r.pg.MoveTo(q[0], r.py(q[1]))
+			} else {
+				r.pg.LineTo(q[0], r.py(q[1]))
+			}
+		}
+		r.pg.ClosePath()
+		r.pg.Clip()
+		lo, hi := math.Min(outer, inner), math.Max(outer, inner)
+		if horz {
+			r.styledLine(a0, lo, a1, hi, true, b[i].style, b[i].c)
+		} else {
+			r.styledLine(lo, a0, hi, a1, false, b[i].style, b[i].c)
+		}
+		r.pg.Restore()
+	}
 }
 
-// solidSide draws a solid border side the way Apache FOP's PDF painter does: a line
-// of the border's width stroked inside a trapezoid that is clipped at the corners.
-func (r *renderCtx) solidSide(i int, x, y, w, h float64, b [4]border, c Color) {
-	var ox, oy, dx, dy, nx, ny, length, pw, nw float64
-	switch i {
-	case 0:
-		ox, oy, dx, dy, nx, ny, length, pw, nw = x, y, 1, 0, 0, 1, w, b[3].w, b[1].w
-	case 1:
-		ox, oy, dx, dy, nx, ny, length, pw, nw = x+w, y, 0, 1, -1, 0, h, b[0].w, b[2].w
-	case 2:
-		ox, oy, dx, dy, nx, ny, length, pw, nw = x+w, y+h, -1, 0, 0, -1, w, b[1].w, b[3].w
-	default:
-		ox, oy, dx, dy, nx, ny, length, pw, nw = x, y+h, 0, -1, 1, 0, h, b[2].w, b[0].w
-	}
-	bw := b[i].w
-	r.pg.Save()
-	r.pg.Transform(dx, -dy, nx, -ny, ox, r.pageH-oy)
-	r.pg.MoveTo(0, 0)
-	r.pg.LineTo(length, 0)
-	r.pg.LineTo(length-nw, bw)
-	r.pg.LineTo(pw, bw)
-	r.pg.ClosePath()
-	r.pg.Clip()
-	r.pg.StrokeRGB(c.R, c.G, c.B)
-	r.pg.LineWidth(bw)
-	r.pg.MoveTo(0, bw/2)
-	r.pg.LineTo(length, bw/2)
-	r.pg.Stroke()
-	r.pg.Restore()
-}
-
-func (r *renderCtx) drawBlockDecor(b *block, x, y, h float64) {
-	w := b.width
-	bd := b.b
-	if !b.first {
-		bd[0].w = 0
-	}
-	if !b.last {
-		bd[2].w = 0
-	}
-	if b.collapse {
-		for i := range bd {
-			bd[i].w = b.b[i].w * 2 // stored widths are halves
+// drawDecor paints the background of a block and its borders bd.
+func (r *renderCtx) drawDecor(b *block, bd [4]border, x, y, w, h float64) {
+	for i := range bd {
+		if bd[i].style == "none" || bd[i].style == "hidden" {
+			bd[i].w = 0
 		}
 	}
+	// the background fills the padding box
+	px, py := x+bd[3].w, y+bd[0].w
+	pw, ph := w-bd[3].w-bd[1].w, h-bd[0].w-bd[2].w
 	if b.bg.A > 0 {
-		r.fillRect(x, y, w, h, b.bg)
+		r.fillRect(px, py, pw, ph, b.bg)
 	}
 	if b.bgImg != nil {
-		r.drawBackgroundImage(b, x, y, w, h)
+		r.drawBackgroundImage(b, px, py, pw, ph)
 	}
-	r.drawBorders(x, y, w, h, bd, b.collapse)
+	r.drawBorders(x, y, w, h, bd, [4]int{})
 }
 
 func (r *renderCtx) drawBackgroundImage(b *block, x, y, w, h float64) {
@@ -315,6 +308,8 @@ func (r *renderCtx) styledLine(x1, y1, x2, y2 float64, horz bool, style string, 
 		t := across / 3
 		line(t/2, t)
 		line(t/2+2*t, t)
+	default:
+		line(across/2, across)
 	}
 }
 

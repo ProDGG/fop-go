@@ -13,17 +13,29 @@ type lctx struct {
 	e       *Engine
 	refW    float64 // width of the reference area
 	refH    float64 // height of the containing region (0 if unknown)
+	pctH    float64 // height of the parent area for percentages (0: it depends on the content)
 	S, E    float64 // content-box start/end indents (absolute within the reference area)
+	inPart  bool    // directly inside a list-item-label or -body
+	ox      float64 // where the parent's content box starts; 0 in a new reference area even when S is inherited
 	pageNum int
 	pageFmt string
 	// list context for label-end() / body-start()
 	listS, listDist, listSep float64
 	markers                  []marker // markers available to retrieve-marker
 	carry                    map[string]*Node
-	fn                       *fnCtx // footnote state of the page being filled (nil outside the body)
+	fnW                      float64                 // width of the region for footnote bodies (0 outside the flow)
+	fnm                      map[*Node]*footnoteBody // footnotes already met
 }
 
 func (lc *lctx) contentW() float64 { return lc.refW - lc.S - lc.E }
+
+// pctBase is the width percentages of block-level children refer to.
+func (lc *lctx) pctBase() float64 {
+	if lc.inPart {
+		return lc.refW // FOP: list-item-label and -body do not take off their indents
+	}
+	return lc.contentW()
+}
 
 func (lc *lctx) lengthCtx(n *Node, pct float64) *LengthCtx {
 	ctx := lc.e.lengthCtx(n, pct)
@@ -55,34 +67,44 @@ func (lc *lctx) lengthOr(n *Node, name string, pct, def float64) float64 {
 	return def
 }
 
-// ---------- box properties ----------
-
-func parseBrk(v string) brk {
-	switch strings.TrimSpace(v) {
-	case "page":
-		return brkPage
-	case "column":
-		return brkColumn
-	case "odd-page":
-		return brkOdd
-	case "even-page":
-		return brkEven
+// inheritedLength resolves an inherited property where it is specified.
+func (lc *lctx) inheritedLength(n *Node, name string, pct, def float64) float64 {
+	for ; n != nil; n = n.Parent {
+		if v, ok := lc.length(n, name, pct); ok {
+			return v
+		}
 	}
-	return brkNone
+	return def
 }
 
-func isKeep(v string) bool {
-	v = strings.TrimSpace(v)
-	if v == "" || v == "auto" {
-		return false
+// blockSize resolves a height; a percentage of an area whose height depends on
+// its content counts as auto.
+func (lc *lctx) blockSize(n *Node) (float64, bool) {
+	for _, name := range []string{"height", "block-progression-dimension", "block-progression-dimension.optimum"} {
+		if v, ok := n.Own(name); !ok || (strings.Contains(v, "%") && lc.pctH <= 0) {
+			continue
+		}
+		if h, ok := lc.length(n, name, lc.pctH); ok {
+			return h, true
+		}
 	}
-	if v == "always" {
-		return true
+	return 0, false
+}
+
+// ---------- box properties ----------
+
+func parseBrk(v string) int {
+	switch strings.TrimSpace(v) {
+	case "page":
+		return clsPage
+	case "column":
+		return clsColumn
+	case "odd-page":
+		return clsOdd
+	case "even-page":
+		return clsEven
 	}
-	if n, err := strconv.Atoi(v); err == nil {
-		return n > 0
-	}
-	return false
+	return clsAuto
 }
 
 func firstToken(s string) string {
@@ -122,6 +144,8 @@ func (lc *lctx) boxProps(n *Node, b *block, cw float64) {
 	for i, s := range sides {
 		b.p[i] = lc.lengthOr(n, "padding-"+s, cw, 0)
 		b.b[i] = lc.borderOf(n, s, cw)
+		b.bRet[i] = n.Props["border-"+s+"-width.conditionality"] == "retain"
+		b.pRet[i] = n.Props["padding-"+s+".conditionality"] == "retain"
 	}
 	if c, ok := ParseColor(n.Props["background-color"]); ok {
 		b.bg = c
@@ -136,9 +160,11 @@ func (lc *lctx) boxProps(n *Node, b *block, cw float64) {
 	}
 	b.spB = lc.spaces(n, "space-before")
 	b.spA = lc.spaces(n, "space-after")
-	b.kTogether = isKeep(n.Get("keep-together"))
-	b.kNext = isKeep(n.Props["keep-with-next"])
-	b.kPrev = isKeep(n.Props["keep-with-previous"])
+	b.node = n
+	b.kt = keepOf(n, "keep-together")
+	b.kn = keepOf(n, "keep-with-next")
+	b.kp = keepOf(n, "keep-with-previous")
+	b.span = n.Props["span"] == "all"
 	b.bBefore = parseBrk(n.Props["break-before"])
 	b.bAfter = parseBrk(n.Props["break-after"])
 	if v, err := strconv.Atoi(strings.TrimSpace(n.Get("orphans"))); err == nil {
@@ -178,7 +204,7 @@ func refAreaFO(n *Node) bool {
 //
 // It also sets the border-box position of b relative to the parent content box.
 func (lc *lctx) indents(n *Node, b *block) (S, E float64) {
-	cw := lc.contentW()
+	cw := lc.pctBase()
 	base, baseE := lc.S, lc.E
 	if refAreaFO(n) {
 		base, baseE = 0, 0
@@ -197,7 +223,7 @@ func (lc *lctx) indents(n *Node, b *block) (S, E float64) {
 	mr := lc.lengthOr(n, "margin-right", cw, 0)
 	S = derive("margin-left", n.Props["\x00ml"] != "", ml, b.p[3], b.b[3].w, lc.S, base, "start-indent")
 	E = derive("margin-right", n.Props["\x00mr"] != "", mr, b.p[1], b.b[1].w, lc.E, baseE, "end-indent")
-	b.left = S - b.p[3] - b.b[3].w - lc.S
+	b.left = S - b.p[3] - b.b[3].w - lc.ox
 	b.width = lc.refW - S - E + b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
 	if lc.refW-S-E < 1 {
 		lc.e.warn("<fo:%s>: no horizontal room left (indents exceed the available width)", n.Name)
@@ -289,21 +315,34 @@ func (bb *blockBuilder) flush() {
 	ib.pending = false
 	if !hasContent(atoms) && len(atoms) > 0 {
 		// only anchors / spaces: keep anchors alive on a zero-height line
-		var ids []string
+		ln := &lineBox{w: bb.lc.contentW()}
 		for _, a := range atoms {
-			if a.kind == aAnchor {
-				ids = append(ids, a.id)
+			if a.fn != nil {
+				ln.fns = append(ln.fns, a.fn)
+			} else if a.kind == aAnchor {
+				ln.ids = append(ln.ids, a.id)
 			}
 		}
 		ib.reset()
-		if len(ids) > 0 {
-			bb.items = append(bb.items, &lineBox{ids: ids, w: bb.lc.contentW()})
+		if len(ln.ids)+len(ln.fns) > 0 {
+			bb.paraSeq++
+			ln.paraID, ln.nlines = bb.paraSeq, 1
+			bb.items = append(bb.items, ln)
 		}
 		return
 	}
 	if len(atoms) == 0 {
 		ib.reset()
 		return
+	}
+	// white space at the end of the block goes, inside inlines too
+	for i := len(atoms) - 1; i >= 0; i-- {
+		k := atoms[i].kind
+		if k == aGlue && !atoms[i].fixed {
+			atoms = append(atoms[:i], atoms[i+1:]...)
+		} else if k != aClose && k != aAnchor {
+			break
+		}
 	}
 	lc := bb.lc
 	n := bb.n
@@ -327,7 +366,7 @@ func (bb *blockBuilder) flush() {
 	default:
 		alignLast = alignValue(alignLast)
 	}
-	indent := lc.lengthOr(n, "text-indent", lc.contentW(), 0)
+	indent := lc.inheritedLength(n, "text-indent", lc.contentW(), 0)
 	po := paraOpts{width: lc.contentW(), indent: indent, align: align, alignLast: alignLast, strut: st, nowrap: st.nowrap}
 	// a preserved line feed ends a paragraph (FOP: separate Paragraph sequences)
 	var segs [][]atom
@@ -366,7 +405,7 @@ func (bb *blockBuilder) flush() {
 // emptyLine is a blank line (height of the block's strut).
 func (lc *lctx) emptyLine(po paraOpts) *lineBox {
 	lb := &lineBox{w: po.width}
-	lb.h, lb.base = lineMetrics(po.strut, nil)
+	lc.place(lb, po.strut)
 	return lb
 }
 
@@ -408,9 +447,11 @@ func (bb *blockBuilder) node(c *Node) {
 		if c.Name == "inline" {
 			if d := lc.inlineDecorOf(c); d != nil {
 				st := e.styleFor(c)
-				ib.atoms = append(ib.atoms, atom{kind: aOpen, w: d.p[3] + d.b[3].w, decor: d, style: st})
+				ib.flushSpace(st)
+				ib.atoms = append(ib.atoms, atom{kind: aOpen, w: d.p[3] + d.b[3].w, gap: d.space[0], decor: d, style: st})
 				bb.process(c.Children)
-				ib.atoms = append(ib.atoms, atom{kind: aClose, w: d.p[1] + d.b[1].w, decor: d, style: st})
+				ib.flushSpace(st)
+				ib.atoms = append(ib.atoms, atom{kind: aClose, w: d.p[1] + d.b[1].w, gap: d.space[1], decor: d, style: st})
 				return
 			}
 		}
@@ -422,7 +463,7 @@ func (bb *blockBuilder) node(c *Node) {
 		}
 	case "page-number":
 		bb.anchor(c)
-		ib.addText(c, fmtPage(lc.pageNum, lc.pageFmt))
+		ib.addNumber(c, fmtPage(lc.pageNum, lc.pageFmt), true)
 	case "page-number-citation", "page-number-citation-last":
 		bb.anchor(c)
 		e.cited = true
@@ -435,7 +476,7 @@ func (bb *blockBuilder) node(c *Node) {
 		if info, ok := e.prevIDs[id]; ok {
 			text = info.pageNum
 		}
-		ib.addText(c, text)
+		ib.addNumber(c, text, false)
 	case "external-graphic":
 		bb.anchor(c)
 		if a, ok := lc.graphicAtom(c); ok {
@@ -501,6 +542,10 @@ func (lc *lctx) inlineDecorOf(c *Node) *inlineDecor {
 			any = true
 		}
 	}
+	for i, name := range []string{"space-start", "space-end"} {
+		d.space[i] = lc.lengthOr(c, name, 0, 0)
+		any = any || d.space[i] != 0
+	}
 	if !any {
 		return nil
 	}
@@ -534,22 +579,17 @@ func (lc *lctx) findMarker(c *Node) *Node {
 
 func (lc *lctx) layoutBlock(n *Node) vitem {
 	b := newBlock()
-	cw := lc.contentW()
+	cw := lc.pctBase()
 	lc.boxProps(n, b, cw)
 	S, E := lc.indents(n, b)
 	lc2 := *lc
-	lc2.S, lc2.E = S, E
+	lc2.S, lc2.E, lc2.ox, lc2.pctH = S, E, S, 0
+	lc2.inPart = n.Name == "list-item-label" || n.Name == "list-item-body"
 	bb := lc2.newBlockBuilder(n)
 	bb.process(n.Children)
 	bb.flush()
-	b.children = bb.items
+	b.setKids(bb.items)
 	b.markers = bb.markers
-	if h, ok := lc.length(n, "block-progression-dimension.minimum", cw); ok {
-		b.minH = h
-	} else if h, ok := lc.length(n, "height", cw); ok {
-		b.minH = h
-	}
-	b.fillGaps()
 	return b
 }
 
@@ -557,87 +597,65 @@ func (lc *lctx) layoutBlock(n *Node) vitem {
 
 func (lc *lctx) layoutList(n *Node) vitem {
 	b := newBlock()
-	cw := lc.contentW()
+	cw := lc.pctBase()
 	lc.boxProps(n, b, cw)
 	S, E := lc.indents(n, b)
 	lc2 := *lc
-	lc2.S, lc2.E = S, E
+	lc2.S, lc2.E, lc2.ox, lc2.pctH = S, E, S, 0
+	lc2.inPart = n.Name == "list-item-label" || n.Name == "list-item-body"
 	lc2.listS = S
-	lc2.listDist = lc.lengthOr(n, "provisional-distance-between-starts", cw, 24)
-	lc2.listSep = lc.lengthOr(n, "provisional-label-separation", cw, 6)
+	lc2.listDist = lc.inheritedLength(n, "provisional-distance-between-starts", cw, 24)
+	lc2.listSep = lc.inheritedLength(n, "provisional-label-separation", cw, 6)
+	var items []vitem
 	for _, c := range n.Children {
 		switch c.Name {
 		case "list-item":
-			b.children = append(b.children, lc2.layoutListItem(c))
+			items = append(items, lc2.layoutListItem(c))
 		case "block", "block-container", "table", "list-block":
 			if it := lc2.layoutBlockLevel(c); it != nil {
-				b.children = append(b.children, it)
+				items = append(items, it)
 			}
 		}
 	}
-	b.fillGaps()
+	b.setKids(items)
 	return b
 }
 
 func (lc *lctx) layoutListItem(n *Node) vitem {
 	b := newBlock()
-	cw := lc.contentW()
+	b.kind = lkItem
+	cw := lc.pctBase()
 	lc.boxProps(n, b, cw)
 	S, E := lc.indents(n, b)
 	lc2 := *lc
-	lc2.S, lc2.E = S, E
-	label, body := n.Find("list-item-label"), n.Find("list-item-body")
-	var labelItem, bodyItem vitem
-	if label != nil {
-		labelItem = lc2.layoutBlock(label)
-	}
-	if body != nil {
-		bodyItem = lc2.layoutBlock(body)
-	}
-	if bodyItem != nil {
-		b.children = []vitem{bodyItem}
-	}
-	if labelItem != nil {
-		b.overlays = []overlay{{item: labelItem}}
-		lh := labelItem.height()
-		if bodyItem == nil || lh > bodyItem.height() {
-			b.minH = math.Max(b.minH, lh+b.topDeco()+b.botDeco())
+	lc2.S, lc2.E, lc2.ox, lc2.pctH = S, E, S, 0
+	lc2.inPart = n.Name == "list-item-label" || n.Name == "list-item-body"
+	for i, name := range []string{"list-item-label", "list-item-body"} {
+		c := n.Find(name)
+		if c == nil {
+			continue
 		}
-		if len(b.children) == 0 {
-			b.children = []vitem{&spacer{h: lh}}
+		p := lc2.layoutBlock(c).(*block)
+		p.kind, p.par = lkPart, b
+		if i == 0 {
+			b.label = p
+		} else {
+			b.body = p
 		}
 	}
-	b.fillGaps()
 	return b
 }
-
-// spacer is an empty vertical item of fixed height.
-type spacer struct{ h float64 }
-
-func (s *spacer) height() float64                     { return s.h }
-func (s *spacer) before() float64                     { return 0 }
-func (s *spacer) after() float64                      { return 0 }
-func (s *spacer) beforeSp() []spc                     { return nil }
-func (s *spacer) afterSp() []spc                      { return nil }
-func (s *spacer) keepNext() bool                      { return false }
-func (s *spacer) keepPrev() bool                      { return false }
-func (s *spacer) breakBefore() brk                    { return brkNone }
-func (s *spacer) breakAfter() brk                     { return brkNone }
-func (s *spacer) split(float64, bool) (vitem, vitem)  { return nil, nil }
-func (s *spacer) forcedSplit() (vitem, vitem, brk)    { return nil, nil, brkNone }
-func (s *spacer) render(*renderCtx, float64, float64) {}
-
-func (l *lineBox) forcedSplit() (vitem, vitem, brk) { return nil, nil, brkNone }
 
 // ---------- fo:block-container ----------
 
 func (lc *lctx) layoutBlockContainer(n *Node) vitem {
 	b := newBlock()
-	cw := lc.contentW()
+	b.kind = lkContainer
+	cw := lc.pctBase()
 	lc.boxProps(n, b, cw)
 	abs := n.Props["absolute-position"]
 	if abs == "absolute" || abs == "fixed" {
-		return lc.layoutAbsolute(n, abs == "fixed")
+		return &solid{it: lc.layoutAbsolute(n, abs == "fixed")}
 	}
 	if rot := lc.orientation(n); rot != 0 {
 		return lc.layoutRotated(n, rot, nil)
@@ -649,40 +667,26 @@ func (lc *lctx) layoutBlockContainer(n *Node) vitem {
 	deco := b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
 	if w, ok := lc.length(n, "width", cw); ok {
 		b.width = w + deco
-		b.fixedW = true
-		E = lc.refW - S - w
 	} else if w, ok := lc.length(n, "inline-progression-dimension", cw); ok {
 		b.width = w + deco
-		b.fixedW = true
-		E = lc.refW - S - w
 	}
 	inner := b.width - deco
 	if inner < 1 {
 		inner = 1
 	}
-	_ = E
 	// a block-container establishes a new reference area
-	lc2 := &lctx{e: lc.e, refW: inner, refH: lc.refH, S: Sc, E: Ec, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fn: lc.fn}
+	h, ok := lc.blockSize(n)
+	lc2 := &lctx{e: lc.e, refW: inner, refH: lc.refH, pctH: h, S: Sc, E: Ec, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fnW: lc.fnW, fnm: lc.fnm}
 	bb := lc2.newBlockBuilder(n)
 	bb.process(n.Children)
 	bb.flush()
-	b.children = bb.items
+	b.setKids(bb.items)
 	b.markers = bb.markers
-	if h, ok := lc.length(n, "height", cw); ok {
-		b.minH = h + b.topDeco() + b.botDeco()
+	if ok {
 		b.fixedH = true
+		b.bpd = mpt(h)
 		b.clipH = needClip(n)
-	} else if h, ok := lc.length(n, "block-progression-dimension.minimum", cw); ok {
-		b.minH = h
-	} else if h, ok := lc.length(n, "block-progression-dimension", cw); ok {
-		b.minH = h
 	}
-	if b.displayAlign == "" {
-		if v := n.Props["display-align"]; v == "center" || v == "after" {
-			b.displayAlign = v
-		}
-	}
-	b.fillGaps()
 	return b
 }
 
@@ -719,17 +723,7 @@ type absItem struct {
 	rx, ry float64
 }
 
-func (a *absItem) height() float64                    { return 0 }
-func (a *absItem) before() float64                    { return 0 }
-func (a *absItem) after() float64                     { return 0 }
-func (a *absItem) beforeSp() []spc                    { return nil }
-func (a *absItem) afterSp() []spc                     { return nil }
-func (a *absItem) keepNext() bool                     { return false }
-func (a *absItem) keepPrev() bool                     { return false }
-func (a *absItem) breakBefore() brk                   { return brkNone }
-func (a *absItem) breakAfter() brk                    { return brkNone }
-func (a *absItem) split(float64, bool) (vitem, vitem) { return nil, nil }
-func (a *absItem) forcedSplit() (vitem, vitem, brk)   { return nil, nil, brkNone }
+func (a *absItem) height() float64 { return 0 }
 
 func (a *absItem) render(r *renderCtx, _, _ float64) {
 	reg := r.region
@@ -746,6 +740,8 @@ func (a *absItem) render(r *renderCtx, _, _ float64) {
 	}
 	a.blk.render(r, x, y)
 }
+
+func mptDeco(b *block) float64 { return b.deco(0) + b.deco(2) }
 
 func (lc *lctx) layoutAbsolute(n *Node, fixed bool) vitem {
 	b := newBlock()
@@ -801,21 +797,25 @@ func (lc *lctx) layoutAbsolute(n *Node, fixed bool) vitem {
 	b.left = 0
 	b.noInset = true
 	inner := w - deco
-	lc2 := &lctx{e: lc.e, refW: math.Max(inner, 1), refH: regH, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fn: lc.fn}
+	lc2 := &lctx{e: lc.e, refW: math.Max(inner, 1), refH: regH, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fnW: lc.fnW, fnm: lc.fnm}
 	bb := lc2.newBlockBuilder(n)
 	bb.process(n.Children)
 	bb.flush()
-	b.children = bb.items
-	b.fillGaps()
-	b.spB, b.spA = nil, nil
-	if h := get("height", regH); h != nil {
-		b.minH = *h + b.topDeco() + b.botDeco()
-		b.fixedH = true
-		b.clipH = needClip(n)
-	} else if h := get("block-progression-dimension", regH); h != nil {
-		b.minH = *h
+	b.setKids(bb.items)
+	h := get("height", regH)
+	if h == nil {
+		h = get("block-progression-dimension", regH)
 	}
-	a := &absItem{blk: b, w: b.width, fixed: fixed}
+	if h == nil && bottom != nil && regH > 0 {
+		v := regH - *bottom - mptDeco(b)
+		if top != nil {
+			v -= *top
+		}
+		v = math.Max(v, 0)
+		h = &v
+	}
+	b.clipH = h != nil && needClip(n)
+	a := &absItem{blk: b.contentFrag(h), w: b.width, fixed: fixed}
 	if left != nil {
 		a.x = *left
 	} else if right != nil {
@@ -938,109 +938,7 @@ func (lc *lctx) graphicAtomFor(c *Node, im *imageData) (atom, bool) {
 	if box.w < iw-0.01 || box.h < ih-0.01 {
 		box.clip = true
 	}
-	st := e.styleFor(c)
-	return atom{kind: aBox, w: box.w, img: box, style: st, rise: e.graphicRise(c, box.h)}, true
-}
-
-// graphicRise is the height of the bottom of an inline graphic above the line's
-// baseline, following AlignmentContext (altitude = height, depth = 0, x-height =
-// height for a graphic; the parent's baseline table supplies the target).
-func (e *Engine) graphicRise(c *Node, h float64) float64 {
-	var pst *textStyle
-	if c.Parent != nil {
-		pst = e.styleFor(c.Parent)
-	}
-	if pst == nil || pst.ft == nil {
-		return 0
-	}
-	va := c.Props["vertical-align"]
-	ab, aa, bsv := c.Props["alignment-baseline"], c.Props["alignment-adjust"], c.Props["baseline-shift"]
-	switch va {
-	case "auto", "baseline", "before-edge", "text-before-edge", "middle", "central", "after-edge",
-		"text-after-edge", "ideographic", "alphabetic", "hanging", "mathematical":
-		if ab == "" {
-			ab = va
-		}
-		if aa == "" {
-			aa = va
-		}
-		if bsv == "" && va == "baseline" {
-			bsv = va
-		}
-	case "sub", "super":
-		if bsv == "" {
-			bsv = va
-		}
-	default:
-		if va != "" && bsv == "" && va != "top" && va != "bottom" && va != "text-top" && va != "text-bottom" {
-			bsv = va
-		}
-	}
-	alt, dep := pst.ascDescMpt()
-	altF, depF := float64(alt)/1000, -float64(dep)/1000
-	xh := float64(pst.xHeightMpt()) / 1000
-	// offset of a baseline above the parent's alphabetic baseline
-	parentBase := func(id string) float64 {
-		switch id {
-		case "text-before-edge", "before-edge":
-			return altF
-		case "middle":
-			return xh / 2
-		case "central":
-			return (altF-depF)/2 + depF
-		case "hanging":
-			return math.Round(altF*1000*0.8) / 1000
-		case "mathematical":
-			return math.Round(altF*1000*0.5) / 1000
-		case "ideographic", "text-after-edge", "after-edge":
-			return depF
-		}
-		return 0
-	}
-	// the graphic's own table: altitude h, depth 0, x-height h
-	ownBase := func(id string) float64 {
-		switch id {
-		case "text-before-edge", "before-edge":
-			return h
-		case "middle", "central", "mathematical":
-			return h / 2
-		case "hanging":
-			return math.Round(h*1000*0.8) / 1000
-		}
-		return 0
-	}
-	if ab == "" || ab == "auto" {
-		ab = "alphabetic"
-	}
-	if ab == "baseline" {
-		ab = "alphabetic"
-	}
-	ap := h - ownBase(ab) // alignment-adjust="auto"
-	switch aa {
-	case "", "auto":
-	case "baseline":
-		ap = h
-	case "before-edge", "text-before-edge", "middle", "central", "after-edge", "text-after-edge",
-		"ideographic", "alphabetic", "hanging", "mathematical":
-		ap = h - ownBase(aa)
-	default:
-		if v, ok := e.parseLength(c, aa, pst.lh); ok {
-			ap = h + v
-		}
-	}
-	shift := 0.0
-	switch bsv {
-	case "", "baseline":
-	case "sub":
-		shift = -h / 2
-	case "super":
-		shift = xh
-	default:
-		if v, ok := e.parseLength(c, bsv, pst.lh); ok {
-			shift = v
-		}
-	}
-	return parentBase(ab) + shift + ap - h
+	return atom{kind: aBox, w: box.w, img: box, style: e.styleFor(c)}, true
 }
 
 func (lc *lctx) parseCW(c *Node, spec string, intrinsic, cw float64) (float64, bool) {
@@ -1123,41 +1021,38 @@ func (lc *lctx) inlineContainerAtom(c *Node) atom {
 		w = v + deco
 	}
 	b.width = w
-	b.fixedW = true
+	b.kind = lkContainer
 	b.spB, b.spA = nil, nil
-	lc2 := &lctx{e: e, refW: math.Max(w-deco, 1), refH: lc.refH, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fn: lc.fn}
+	lc2 := &lctx{e: e, refW: math.Max(w-deco, 1), refH: lc.refH, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fnW: lc.fnW, fnm: lc.fnm}
 	bb := lc2.newBlockBuilder(c)
 	bb.process(c.Children)
 	bb.flush()
-	b.children = bb.items
-	b.fillGaps()
-	b.spB, b.spA = nil, nil
+	b.setKids(bb.items)
+	var bpd *float64
 	if h, ok := lc.length(c, "height", cw); ok {
-		b.minH = h + b.topDeco() + b.botDeco()
-		b.fixedH = true
+		bpd = &h
 	}
-	h := b.height()
-	first := firstBaseline(b)
-	if first <= 0 {
-		first = h
+	f := b.contentFrag(bpd)
+	first, ok := firstBaseline(f)
+	if !ok {
+		first = f.h
 	}
-	box := &imageBox{blk: b, w: w, h: h, cw: w, ch: h}
-	return atom{kind: aBox, w: w, img: box, style: e.styleFor(c), rise: -(h - first)}
+	box := &imageBox{blk: f, w: w, h: f.h, cw: w, ch: f.h, base: first}
+	return atom{kind: aBox, w: w, img: box, style: e.styleFor(c)}
 }
 
-// firstBaseline is the distance from the top of a vertical item to the baseline of
-// its first line (0 when it has no text).
-func firstBaseline(v vitem) float64 {
+// firstBaseline is the distance from the top of a painted piece to the baseline
+// of its first line.
+func firstBaseline(v vitem) (float64, bool) {
 	switch t := v.(type) {
 	case *lineBox:
-		return t.base
-	case *block:
-		if len(t.children) == 0 {
-			return 0
-		}
-		if fb := firstBaseline(t.children[0]); fb > 0 {
-			return t.topDeco() + t.gaps[0] + fb
+		return t.base, true
+	case *frag:
+		for _, k := range t.kids {
+			if y, ok := firstBaseline(k.it); ok {
+				return t.b[0].w + t.p[0] + k.dy + y, true
+			}
 		}
 	}
-	return 0
+	return 0, false
 }

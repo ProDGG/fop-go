@@ -183,3 +183,24 @@ func Parse(s string) []Content {
 	}
 	return pages
 }
+
+// PageShapes returns, for every page, the bounding boxes of the painted paths
+// and images in user space, sorted by position. Unlike Read it includes pages
+// without text and follows transformations.
+func PageShapes(pdf []byte) [][]Shape {
+	var res [][]Shape
+	for _, s := range pageContents(pdf) {
+		_, imgs, paths := interpretAll(s)
+		all := append(paths, imgs...)
+		sort.SliceStable(all, func(i, j int) bool {
+			for k := range all[i] {
+				if d := all[i][k] - all[j][k]; math.Abs(d) > 0.2 {
+					return d < 0
+				}
+			}
+			return false
+		})
+		res = append(res, all)
+	}
+	return res
+}

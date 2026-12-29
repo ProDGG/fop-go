@@ -3,25 +3,13 @@ package fo
 // rotItem draws a block-container whose content is rotated by
 // reference-orientation (90, 180 or 270 degrees counter-clockwise).
 type rotItem struct {
-	content  *block
-	w, h     float64 // size of the container in the parent frame
-	rot      int
-	spB, spA []spc
-	kNext    bool
-	sx, sy   float64 // offset of the border box from the content origin
+	content *frag
+	w, h    float64 // size of the container in the parent frame
+	rot     int
+	sx, sy  float64 // offset of the border box from the content origin
 }
 
-func (r *rotItem) height() float64                    { return r.h }
-func (r *rotItem) before() float64                    { return resolveSpaces(r.spB) }
-func (r *rotItem) after() float64                     { return resolveSpaces(r.spA) }
-func (r *rotItem) beforeSp() []spc                    { return r.spB }
-func (r *rotItem) afterSp() []spc                     { return r.spA }
-func (r *rotItem) keepNext() bool                     { return r.kNext }
-func (r *rotItem) keepPrev() bool                     { return false }
-func (r *rotItem) breakBefore() brk                   { return brkNone }
-func (r *rotItem) breakAfter() brk                    { return brkNone }
-func (r *rotItem) split(float64, bool) (vitem, vitem) { return nil, nil }
-func (r *rotItem) forcedSplit() (vitem, vitem, brk)   { return nil, nil, brkNone }
+func (r *rotItem) height() float64 { return r.h }
 
 func (r *rotItem) render(rc *renderCtx, ox, y float64) {
 	X, Yt, w, h := ox+r.sx, y+r.sy, r.w, r.h
@@ -49,7 +37,7 @@ func (lc *lctx) layoutRotated(n *Node, rot int, absW *float64) vitem {
 	b := newBlock()
 	lc.boxProps(n, b, cw)
 	decoI := b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
-	decoB := b.topDeco() + b.botDeco()
+	b.kind = lkContainer
 	var ipd float64 // border-box size along the rotated inline direction
 	if absW != nil {
 		ipd = *absW
@@ -60,29 +48,24 @@ func (lc *lctx) layoutRotated(n *Node, rot int, absW *float64) vitem {
 	} else {
 		ipd = cw
 	}
-	h, hasH := lc.length(n, "height", lc.refH)
-	if !hasH {
-		h, hasH = lc.length(n, "block-progression-dimension", lc.refH)
-	}
+	h, hasH := lc.blockSize(n)
 	inner := ipd - decoI
 	if inner < 1 {
 		inner = 1
 	}
 	b.width = ipd
 	b.left = 0
-	lc2 := &lctx{e: lc.e, refW: inner, refH: lc.refH, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fn: lc.fn}
+	lc2 := &lctx{e: lc.e, refW: inner, refH: lc.refH, pctH: h, pageNum: lc.pageNum, pageFmt: lc.pageFmt, markers: lc.markers, carry: lc.carry, fnW: lc.fnW, fnm: lc.fnm}
 	bb := lc2.newBlockBuilder(n)
 	bb.process(n.Children)
 	bb.flush()
-	b.children = bb.items
-	b.fillGaps()
-	b.spB, b.spA = nil, nil
-	bpd := b.height()
+	b.setKids(bb.items)
+	var bpdP *float64
 	if hasH {
-		bpd = h + decoB
-		b.minH = bpd
-		b.fixedH = true
+		bpdP = &h
 	}
+	f := b.contentFrag(bpdP)
+	bpd := f.h
 	// FOP places the content rectangle at the container's origin; border and padding
 	// stick out to the page-left (and, when absolutely positioned, page-top) side
 	deco := func(i int) float64 { return b.b[i].w + b.p[i] }
@@ -95,7 +78,7 @@ func (lc *lctx) layoutRotated(n *Node, rot int, absW *float64) vitem {
 	default:
 		left, top = 2, 3
 	}
-	item := &rotItem{content: b, sx: -deco(left), rot: rot, spB: lc.spaces(n, "space-before"), spA: lc.spaces(n, "space-after"), kNext: isKeep(n.Props["keep-with-next"])}
+	item := &rotItem{content: f, sx: -deco(left), rot: rot}
 	if absW != nil {
 		item.sy = -deco(top)
 	}
@@ -104,5 +87,9 @@ func (lc *lctx) layoutRotated(n *Node, rot int, absW *float64) vitem {
 	} else {
 		item.w, item.h = bpd, ipd
 	}
-	return item
+	if absW != nil {
+		return item
+	}
+	b.kids = nil
+	return &solid{it: item, h: mpt(item.h), own: b}
 }

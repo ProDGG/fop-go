@@ -42,6 +42,9 @@ func init() {
 	inherited["text-decoration"] = true
 	inherited["white-space"] = true
 	inherited["text-shadow"] = true
+	// foproperties.xml differs from FOPropertyMapping here
+	inherited["keep-together"] = true
+	inherited["text-indent"] = true
 	initial["line-height"] = "normal"
 	initial["font-size"] = "12pt"
 }
@@ -414,12 +417,6 @@ func setProps(attrs [][2]string) map[string]string {
 			continue
 		}
 		switch name {
-		case "keep-together":
-			// the unqualified shorthand also sets keep-together.within-line (inherited),
-			// which forbids line breaks inside the text, as in FOP
-			if isKeep(val) {
-				props["\x00ktline"] = "1"
-			}
 		case "margin-left":
 			props["\x00ml"] = "1" // explicit (not via the margin shorthand): forces start-indent to be derived from it
 		case "margin-right":
@@ -435,16 +432,10 @@ func setProps(attrs [][2]string) map[string]string {
 				}
 			}
 		}
-		if (strings.HasSuffix(name, ".conditionality") || strings.HasSuffix(name, ".precedence")) && !strings.HasPrefix(name, "space-") {
+		if strings.HasSuffix(name, ".precedence") && !strings.HasPrefix(name, "space-") {
 			continue
 		}
 		switch name {
-		case "keep-together.within-page", "keep-together.within-column":
-			name = "keep-together"
-		case "keep-with-next.within-page", "keep-with-next.within-column":
-			name = "keep-with-next"
-		case "keep-with-previous.within-page", "keep-with-previous.within-column":
-			name = "keep-with-previous"
 		case "break-before.page":
 			name = "break-before"
 		}
@@ -761,9 +752,9 @@ func (n *Node) FontSize(pxPt float64) float64 {
 		case "xx-large":
 			size = 20.7
 		case "larger":
-			size = parent * 1.2
+			size = relativeFontSize(parent, 1.2)
 		case "smaller":
-			size = parent / 1.2
+			size = relativeFontSize(parent, 1/1.2)
 		default:
 			v, err := EvalLength(val, &LengthCtx{FontSize: parent, Percent: parent, PxPt: pxPt})
 			if err == nil && v > 0 {
@@ -773,4 +764,28 @@ func (n *Node) FontSize(pxPt float64) float64 {
 	}
 	e.fs, e.fsDone = size, true
 	return size
+}
+
+// relativeFontSize is font-size="larger" or "smaller": a step from the absolute
+// size next to the parent's (FontSizePropertyMaker).
+func relativeFontSize(parent, factor float64) float64 {
+	const growth = 1.2
+	base := float64(mpt(parent))
+	scale := growth
+	last := 12000.0
+	if base < last {
+		scale = 1 / growth
+	}
+	next := math.Round(last * scale)
+	for (scale < 1 && next > base) || (scale > 1 && next < base) {
+		last = next
+		next = math.Round(last * scale)
+		if next == last {
+			break
+		}
+	}
+	if math.Abs(last-base) <= math.Abs(base-next) {
+		next = last
+	}
+	return math.Round(next*factor) / 1000
 }

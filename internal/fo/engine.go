@@ -81,12 +81,13 @@ type textStyle struct {
 	underline  bool
 	overline   bool
 	strike     bool
-	shift      float64 // baseline shift (positive raises)
-	upper      int     // text-transform: 0 none, 1 upper, 2 lower, 3 capitalize
+	upper      int // text-transform: 0 none, 1 upper, 2 lower, 3 capitalize
 	link       *linkTarget
 	node       *Node
 	preserve   bool // white-space-collapse=false
 	nowrap     bool
+	noCollapse bool // white-space-collapse="false"
+	keepLine   bool // keep-together.within-line="always"
 	lfPreserve bool
 }
 
@@ -213,62 +214,27 @@ func (e *Engine) styleFor(n *Node) *textStyle {
 	case "capitalize":
 		st.upper = 3
 	}
-	// baseline shift (not inherited, applies to this element only); the
-	// formulas follow AlignmentContext.setBaselineShift in Apache FOP
-	bs, ok := el.Props["baseline-shift"]
-	if !ok {
-		bs, ok = el.Props["vertical-align"]
-	}
-	var parentSt *textStyle
-	if el.Parent != nil {
-		parentSt = e.styleFor(el.Parent)
-	}
-	if ok && st.ft != nil {
-		switch bs {
-		case "super":
-			if parentSt != nil && parentSt.ft != nil {
-				st.shift = float64(parentSt.xHeightMpt()) / 1000
-			}
-		case "sub":
-			st.shift = -float64(st.xHeightMpt()/2) / 1000
-		case "baseline", "middle", "text-top", "text-bottom", "top", "bottom":
-		default:
-			base := fs
-			if parentSt != nil {
-				base = parentSt.lh
-			}
-			if r, ok := e.parseLength(el, bs, base); ok {
-				st.shift = r
-			}
-		}
-	}
-	if parentSt != nil && el.Parent.Name != "block" && el.Name == "inline" {
-		st.shift += parentSt.shift // shifts accumulate through nested inlines
-	}
 	wsc := el.Get("white-space-collapse")
 	lf := el.Get("linefeed-treatment")
+	wst := el.Get("white-space-treatment")
 	if ws := el.Get("white-space"); ws != "" {
 		switch ws {
 		case "pre":
-			wsc, lf = "false", "preserve"
+			wsc, lf, wst = "false", "preserve", "preserve"
 			st.nowrap = true
 		case "pre-wrap":
-			wsc, lf = "false", "preserve"
+			wsc, lf, wst = "false", "preserve", "preserve"
 		case "nowrap":
 			st.nowrap = true
 		}
 	}
-	st.preserve = wsc == "false"
+	st.preserve = wst == "preserve"
+	st.noCollapse = wsc == "false"
 	st.lfPreserve = lf == "preserve"
 	if el.Get("wrap-option") == "no-wrap" {
 		st.nowrap = true
 	}
-	for c := el; c != nil; c = c.Parent {
-		if c.Props["\x00ktline"] == "1" {
-			st.nowrap = true
-			break
-		}
-	}
+	st.keepLine = keepsLine(el)
 	// link target inherited from enclosing basic-link
 	for c := el; c != nil; c = c.Parent {
 		if c.Name == "basic-link" {

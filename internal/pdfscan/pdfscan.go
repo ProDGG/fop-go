@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -108,6 +109,13 @@ func Run(stream []byte) []Text {
 
 // interpret returns the texts and the bounding boxes of the images that are not clipped away.
 func interpret(stream []byte) (texts []Text, images []Shape) {
+	texts, images, _ = interpretAll(stream)
+	return texts, images
+}
+
+// interpretAll also returns the bounding boxes of the visible painted paths,
+// one for every subpath.
+func interpretAll(stream []byte) (texts []Text, images, paths []Shape) {
 	toks := tokRe.FindAll(BlankStrings(stream), -1)
 	ctm := [6]float64{1, 0, 0, 1, 0, 0}
 	tm := ctm
@@ -134,38 +142,78 @@ func interpret(stream []byte) (texts []Text, images []Shape) {
 	clip := Shape{-1e9, -1e9, 1e9, 1e9}
 	var clips, path []Shape
 	clipping := false
+	var subs []int // start of the subpaths in path
+	lw := 1.0
+	var lws []float64
 	point := func(x, y float64) {
 		px, py := x*ctm[0]+y*ctm[2]+ctm[4], x*ctm[1]+y*ctm[3]+ctm[5]
 		path = append(path, Shape{px, py, px, py})
 	}
+	bounds := func(ps []Shape) Shape {
+		b := ps[0]
+		for _, q := range ps[1:] {
+			b = Shape{min(b[0], q[0]), min(b[1], q[1]), max(b[2], q[2]), max(b[3], q[3])}
+		}
+		return b
+	}
+	cut := func(b Shape) Shape {
+		return Shape{max(b[0], clip[0]), max(b[1], clip[1]), min(b[2], clip[2]), min(b[3], clip[3])}
+	}
 	for _, t := range toks {
 		switch string(t) {
-		case "m", "l":
+		case "m", "l", "c", "v", "y":
+			if string(t) == "m" {
+				subs = append(subs, len(path))
+			}
 			point(num(2), num(1))
 		case "re":
+			subs = append(subs, len(path))
 			point(num(4), num(3))
 			point(num(4)+num(2), num(3)+num(1))
 		case "W", "W*":
 			clipping = true
 		case "n", "f", "f*", "S", "s", "B", "b":
-			if clipping && len(path) > 0 {
-				b := path[0]
-				for _, q := range path[1:] {
-					b = Shape{min(b[0], q[0]), min(b[1], q[1]), max(b[2], q[2]), max(b[3], q[3])}
+			if string(t) != "n" {
+				for i, from := range subs {
+					to := len(path)
+					if i+1 < len(subs) {
+						to = subs[i+1]
+					}
+					if from >= to {
+						continue
+					}
+					b := bounds(path[from:to])
+					if op := string(t); op == "S" || op == "s" { // a line covers its width
+						if h := lw / 2 * math.Hypot(ctm[0], ctm[1]); b[3]-b[1] < b[2]-b[0] {
+							b[1], b[3] = b[1]-h, b[3]+h
+						} else {
+							b[0], b[2] = b[0]-h, b[2]+h
+						}
+					}
+					if b = cut(b); b[0] < b[2] && b[1] < b[3] {
+						paths = append(paths, b)
+					}
 				}
-				clip = Shape{max(b[0], clip[0]), max(b[1], clip[1]), min(b[2], clip[2]), min(b[3], clip[3])}
 			}
-			path, clipping = nil, false
+			if clipping && len(path) > 0 {
+				clip = cut(bounds(path))
+			}
+			path, subs, clipping = nil, nil, false
 		case "q":
 			stack = append(stack, ctm)
 			clips = append(clips, clip)
+			lws = append(lws, lw)
 		case "Q":
 			if len(stack) > 0 {
 				ctm = stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 				clip = clips[len(clips)-1]
 				clips = clips[:len(clips)-1]
+				lw = lws[len(lws)-1]
+				lws = lws[:len(lws)-1]
 			}
+		case "w":
+			lw = num(1)
 		case "cm":
 			ctm = mul(six(), ctm)
 		case "BT":
@@ -199,7 +247,7 @@ func interpret(stream []byte) (texts []Text, images []Shape) {
 			st = st[len(st)-12:]
 		}
 	}
-	return out, images
+	return out, images, paths
 }
 
 // Pages returns the text operations of every page content stream.
@@ -218,4 +266,66 @@ func File(path string) ([][]Text, error) {
 		return nil, err
 	}
 	return Pages(b), nil
+}
+
+var (
+	objRe      = regexp.MustCompile(`(?m)^(\d+) 0 obj\b`)
+	kidsRe     = regexp.MustCompile(`/Kids\s*\[([^\]]*)\]`)
+	refRe      = regexp.MustCompile(`(\d+) 0 R`)
+	contentsRe = regexp.MustCompile(`/Contents\s+(\d+) 0 R`)
+	typePageRe = regexp.MustCompile(`/Type\s*/Page\b`)
+)
+
+// pageContents returns the content stream of every page, in page order.
+func pageContents(pdf []byte) [][]byte {
+	objs := map[string][]byte{}
+	ix := objRe.FindAllSubmatchIndex(pdf, -1)
+	for i, m := range ix {
+		end := len(pdf)
+		if i+1 < len(ix) {
+			end = ix[i+1][0]
+		}
+		objs[string(pdf[m[2]:m[3]])] = pdf[m[1]:end]
+	}
+	dict := func(b []byte) []byte {
+		if i := bytes.Index(b, []byte("stream")); i >= 0 {
+			return b[:i]
+		}
+		return b
+	}
+	var res [][]byte
+	for _, o := range objs {
+		k := kidsRe.FindSubmatch(dict(o))
+		if k == nil {
+			continue
+		}
+		for _, ref := range refRe.FindAllSubmatch(k[1], -1) {
+			page := dict(objs[string(ref[1])])
+			if !typePageRe.Match(page) {
+				continue
+			}
+			var data []byte
+			if c := contentsRe.FindSubmatch(page); c != nil {
+				data = streamData(objs[string(c[1])])
+			}
+			res = append(res, data)
+		}
+	}
+	return res
+}
+
+// streamData returns the decoded data of a stream object.
+func streamData(obj []byte) []byte {
+	i := bytes.Index(obj, []byte("stream"))
+	j := bytes.LastIndex(obj, []byte("endstream"))
+	if i < 0 || j < i {
+		return nil
+	}
+	body := bytes.TrimPrefix(bytes.TrimPrefix(obj[i+6:j], []byte("\r")), []byte("\n"))
+	if zr, err := zlib.NewReader(bytes.NewReader(body)); err == nil {
+		if d, _ := io.ReadAll(zr); len(d) > 0 {
+			return d
+		}
+	}
+	return body
 }

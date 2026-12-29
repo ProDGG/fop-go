@@ -2,7 +2,6 @@ package fo
 
 import (
 	"strings"
-	"unicode"
 
 	"github.com/ProDGG/fop-go/internal/font"
 	"github.com/ProDGG/fop-go/internal/pdf"
@@ -38,10 +37,11 @@ type atom struct {
 	hyphenW    float64
 	stretch    int // adjustability in millipoints (spaces, leaders)
 	shrink     int
-	nb         bool // non-breaking space
-	rise       float64
-	text       string       // for words: the source text (used when splitting overlong words)
-	fn         *footnoteRef // footnote anchored here (aAnchor)
+	nb         bool          // non-breaking space
+	gap        float64       // space-start or space-end; not part of the width while breaking lines
+	pn         string        // the text is this page number
+	text       string        // for words: the source text (used when splitting overlong words)
+	fn         *footnoteBody // footnote anchored here (aAnchor)
 }
 
 type imageBox struct {
@@ -49,7 +49,8 @@ type imageBox struct {
 	w, h   float64 // viewport
 	cw, ch float64 // content size
 	clip   bool
-	blk    *block // inline-container content (img is nil)
+	blk    *frag   // inline-container content (img is nil)
+	base   float64 // ... and its baseline
 }
 
 type leaderSpec struct {
@@ -70,6 +71,7 @@ type inlineDecor struct {
 	b     [4]border
 	p     [4]float64
 	style *textStyle
+	space [2]float64 // space-start, space-end
 }
 
 type itemKind int
@@ -88,7 +90,8 @@ type lineItem struct {
 	runs  []textRun
 	img   *imageBox
 	lead  *leaderSpec
-	rise  float64
+	rise  float64 // of the text baseline or of the bottom of an image, above the line's
+	text  string  // page number as laid out, replaced on the page it ends up on
 }
 
 type decorSeg struct {
@@ -96,15 +99,17 @@ type decorSeg struct {
 	d      *inlineDecor
 	first  bool // segment includes the start of the inline
 	last   bool // segment includes the end of the inline
+	rise   float64
 }
 
 type lineBox struct {
 	h, base float64
 	w       float64
+	align   string
 	items   []lineItem
 	decors  []decorSeg
 	ids     []string
-	fns     []*footnoteRef
+	fns     []*footnoteBody
 	paraID  int
 	idx     int
 	nlines  int
@@ -125,16 +130,14 @@ type paraSrc struct {
 
 // ---------- building atoms from text ----------
 
-func isCJK(r rune) bool {
-	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) ||
-		(r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF)
-}
-
 type inlineBuilder struct {
 	lc        *lctx
 	atoms     []atom
 	pending   bool // collapsed whitespace waiting to be emitted
 	pendStyle *textStyle
+	pendNB    bool // no line break allowed at it
+	pendN     int  // number of spaces in it
+	pendLF    int  // ... and of line feeds, next to which spaces do not count
 	atStart   bool // no content yet on the current line/paragraph
 
 	foTexts [][]rune // raw text nodes of this block so far (FOText.prevFOTextThisBlock chain)
@@ -146,7 +149,7 @@ func newInlineBuilder(lc *lctx) *inlineBuilder {
 
 func (ib *inlineBuilder) reset() {
 	ib.atoms = ib.atoms[:0]
-	ib.pending = false
+	ib.pending, ib.pendNB = false, false
 	ib.atStart = true
 }
 
@@ -155,7 +158,7 @@ func (ib *inlineBuilder) reset() {
 // width (SpaceVal.makeWordSpacing); an explicit word-spacing makes it rigid.
 func (e *Engine) spaceAtom(st *textStyle) atom {
 	s := e.spaceMpt(st)
-	a := atom{kind: aGlue, style: st, rise: st.shift}
+	a := atom{kind: aGlue, style: st}
 	if st.wsExplicit {
 		a.w = float64(s+mpt(st.ws)) / 1000
 	} else {
@@ -167,7 +170,15 @@ func (e *Engine) spaceAtom(st *textStyle) atom {
 }
 
 func (ib *inlineBuilder) emitGlue(st *textStyle) {
-	ib.atoms = append(ib.atoms, ib.lc.e.spaceAtom(st))
+	a := ib.lc.e.spaceAtom(st)
+	if st.noCollapse {
+		n := ib.pendN
+		if ib.pendLF > 0 {
+			n = ib.pendLF
+		}
+		a.w, a.stretch, a.shrink = a.w*float64(n), a.stretch*n, a.shrink*n
+	}
+	ib.atoms = append(ib.atoms, a)
 }
 
 // addFOText adds a character data node; text-transform follows FOText.textTransform,
@@ -201,7 +212,7 @@ func (ib *inlineBuilder) addTextRaw(n *Node, text string) {
 		s := word.String()
 		word.Reset()
 		runs := e.measure(st, s)
-		ib.atoms = append(ib.atoms, atom{kind: aWord, w: runsWidth(runs), runs: runs, style: st, breakAfter: breakAfter, rise: st.shift, text: s})
+		ib.atoms = append(ib.atoms, atom{kind: aWord, w: runsWidth(runs), runs: runs, style: st, breakAfter: breakAfter, text: s})
 		ib.atStart = false
 	}
 	content := func() {
@@ -211,10 +222,21 @@ func (ib *inlineBuilder) addTextRaw(n *Node, text string) {
 				ps = st
 			}
 			ib.emitGlue(ps)
+			ib.atoms[len(ib.atoms)-1].nb = ib.pendNB
 		}
 		ib.pending = false
 	}
 	rs := []rune(text)
+	mayBreak := make([]bool, len(rs)+1) // before character i
+	mayBreak[len(rs)] = !st.keepLine
+	var lb lineBreaker
+	for i, r := range rs {
+		if r == '\t' || r == '\r' || (r == '\n' && !st.lfPreserve) {
+			r = ' '
+		}
+		mayBreak[i] = lb.next(r) && !st.keepLine
+	}
+	isSpace := func(i int) bool { return i == len(rs) || rs[i] == ' ' || rs[i] == '\t' || rs[i] == '\n' }
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		switch {
@@ -240,10 +262,14 @@ func (ib *inlineBuilder) addTextRaw(n *Node, text string) {
 				for k := 0; k < n; k++ {
 					sp := e.spaceAtom(st)
 					sp.fixed = true
+					sp.nb = st.keepLine || (!mayBreak[i+1] && !isSpace(i+1))
 					ib.atoms = append(ib.atoms, sp)
 				}
 				ib.atStart = false
 			default:
+				if mayBreak[i] {
+					flush(true)
+				}
 				ib.addRune(&word, r, st, flush)
 			}
 		case r == '\n' && st.lfPreserve:
@@ -256,16 +282,26 @@ func (ib *inlineBuilder) addTextRaw(n *Node, text string) {
 			flush(false)
 			if !ib.pending {
 				ib.pending = true
+				ib.pendN, ib.pendLF = 0, 0
 				ib.pendStyle = st
+				ib.pendNB = st.keepLine
+			}
+			if r == '\n' {
+				ib.pendLF++
+			} else {
+				ib.pendN++
+			}
+			if !isSpace(i + 1) {
+				ib.pendNB = !mayBreak[i+1]
 			}
 		default:
 			if !(r == 0xAD || r == 0x200B) {
 				content()
 			}
-			ib.addRune(&word, r, st, flush)
-			if r == '-' && i+1 < len(rs) && rs[i+1] != ' ' && rs[i+1] != '-' && i > 0 && unicode.IsLetter(rs[i-1]) {
+			if mayBreak[i] {
 				flush(true)
 			}
+			ib.addRune(&word, r, st, flush)
 		}
 	}
 	flush(false)
@@ -286,25 +322,26 @@ func (ib *inlineBuilder) addRune(word *strings.Builder, r rune, st *textStyle, f
 		sp := e.spaceAtom(st)
 		sp.nb = true
 		ib.atoms = append(ib.atoms, sp)
-	case isCJK(r):
-		flush(false)
-		word.WriteRune(r)
-		flush(true)
 	default:
 		word.WriteRune(r)
 	}
 }
 
-// addBox appends an inline box (image, etc.).
-func (ib *inlineBuilder) addBox(a atom) {
+// flushSpace emits a collapsed space that belongs before what follows.
+func (ib *inlineBuilder) flushSpace(st *textStyle) {
 	if ib.pending && !ib.atStart {
-		ps := ib.pendStyle
-		if ps == nil {
-			ps = a.style
+		if ib.pendStyle != nil {
+			st = ib.pendStyle
 		}
-		ib.emitGlue(ps)
+		ib.emitGlue(st)
+		ib.atoms[len(ib.atoms)-1].nb = ib.pendNB
 	}
 	ib.pending = false
+}
+
+// addBox appends an inline box (image, etc.).
+func (ib *inlineBuilder) addBox(a atom) {
+	ib.flushSpace(a.style)
 	ib.atStart = false
 	ib.atoms = append(ib.atoms, a)
 }
@@ -330,44 +367,10 @@ func hasContent(as []atom) bool {
 	return false
 }
 
-// lineMetrics computes the line height and baseline position the way
-// Apache FOP's LineLayoutManager.makeLineBreakPosition does: the leading comes from
-// the block's line-height and font, inline fonts only extend lead/follow.
-func lineMetrics(strut *textStyle, items []lineItem) (h, base float64) {
-	var lead, follow, lh int
-	if strut != nil && strut.ft != nil {
-		lead, follow = strut.ascDescMpt()
-		lh = mpt(strut.lh)
-	}
-	spaceBefore := (lh - lead - follow) / 2
-	spaceAfter := lh - lead - follow - spaceBefore
-	lineLead, lineFollow := lead, follow
-	for _, it := range items {
-		switch it.kind {
-		case itText:
-			if it.style == nil || it.style.ft == nil {
-				continue
-			}
-			a, d := it.style.ascDescMpt()
-			rise := mpt(it.rise)
-			lineLead = max(lineLead, a+rise)
-			lineFollow = max(lineFollow, d-rise)
-		case itImage:
-			lineLead = max(lineLead, mpt(it.img.h+it.rise))
-			lineFollow = max(lineFollow, mpt(-it.rise))
-		case itLeader:
-			if it.lead != nil && it.lead.pattern == "rule" {
-				lineLead = max(lineLead, mpt(it.lead.thickness))
-			}
-		}
-	}
-	return float64(spaceBefore+lineLead+lineFollow+spaceAfter) / 1000, float64(spaceBefore+lineLead) / 1000
-}
-
 // buildLine positions the atoms of one line starting at x0 (widths are already
 // adjusted by the breaking algorithm's ratio) and computes the line metrics.
-func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool, hy *atom, active *[]*inlineDecor) *lineBox {
-	lb := &lineBox{w: po.width}
+func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool, hy *atom, align string, active *[]*inlineDecor) *lineBox {
+	lb := &lineBox{w: po.width, align: align}
 	x := x0
 	type openRec struct {
 		d  *inlineDecor
@@ -386,16 +389,20 @@ func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool
 	for _, a := range atoms {
 		switch a.kind {
 		case aWord:
-			push(lineItem{kind: itText, w: a.w, style: a.style, runs: a.runs, rise: a.rise})
+			push(lineItem{kind: itText, w: a.w, style: a.style, runs: a.runs, text: a.pn})
 		case aGlue:
-			push(lineItem{kind: itGlue, w: a.w, style: a.style, rise: a.rise})
+			push(lineItem{kind: itGlue, w: a.w, style: a.style})
 		case aBox:
-			push(lineItem{kind: itImage, w: a.w, img: a.img, style: a.style, rise: a.rise})
+			push(lineItem{kind: itImage, w: a.w, img: a.img, style: a.style})
 		case aLeader:
 			push(lineItem{kind: itLeader, w: a.w, lead: a.leader, style: a.style})
 		case aOpen:
 			open = append(open, openRec{d: a.decor, x0: x, f: true})
 			*active = append(*active, a.decor)
+			if len(lb.items) > 0 {
+				x += a.gap
+				open[len(open)-1].x0 = x
+			}
 			push(lineItem{kind: itGlue, w: a.w, style: a.style})
 		case aClose:
 			push(lineItem{kind: itGlue, w: a.w, style: a.style})
@@ -406,6 +413,7 @@ func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool
 					break
 				}
 			}
+			x += a.gap
 			for k, d := range *active {
 				if d == a.decor {
 					*active = append((*active)[:k], (*active)[k+1:]...)
@@ -426,22 +434,13 @@ func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool
 	for _, o := range open { // still open at the end of the line
 		lb.decors = append(lb.decors, decorSeg{x0: o.x0, x1: x, d: o.d, first: o.f})
 	}
-	lb.h, lb.base = lineMetrics(po.strut, lb.items)
+	lc.place(lb, po.strut)
 	return lb
 }
 
 // ---------- rendering of lines ----------
 
-func (l *lineBox) height() float64                    { return l.h }
-func (l *lineBox) before() float64                    { return 0 }
-func (l *lineBox) after() float64                     { return 0 }
-func (l *lineBox) beforeSp() []spc                    { return nil }
-func (l *lineBox) afterSp() []spc                     { return nil }
-func (l *lineBox) keepNext() bool                     { return false }
-func (l *lineBox) keepPrev() bool                     { return false }
-func (l *lineBox) breakBefore() brk                   { return brkNone }
-func (l *lineBox) breakAfter() brk                    { return brkNone }
-func (l *lineBox) split(float64, bool) (vitem, vitem) { return nil, nil }
+func (l *lineBox) height() float64 { return l.h }
 
 func (l *lineBox) render(r *renderCtx, x, y float64) {
 	for _, id := range l.ids {
@@ -451,7 +450,7 @@ func (l *lineBox) render(r *renderCtx, x, y float64) {
 	for _, d := range l.decors {
 		st := d.d.style
 		asc, desc := st.ascDesc()
-		top := y + l.base - asc - st.shift - d.d.p[0] - d.d.b[0].w
+		top := y + l.base - asc - d.rise - d.d.p[0] - d.d.b[0].w
 		h := asc + desc + d.d.p[0] + d.d.p[2] + d.d.b[0].w + d.d.b[2].w
 		w := d.x1 - d.x0
 		bx := x + d.x0
@@ -465,9 +464,43 @@ func (l *lineBox) render(r *renderCtx, x, y float64) {
 		if !d.last {
 			bd[1].w = 0
 		}
-		r.drawBorders(bx, top, w, h, bd, false)
+		r.drawBorders(bx, top, w, h, bd, [4]int{})
 	}
-	r.drawLineText(l, x, y)
+	r.drawLineText(r.withPageNumbers(l), x, y)
+}
+
+// withPageNumbers puts the number of the page being painted into l when it was
+// laid out for another one.
+func (r *renderCtx) withPageNumbers(l *lineBox) *lineBox {
+	res := l
+	shift := 0.0
+	for i := range l.items {
+		if t := l.items[i].text; t != "" && t != r.pageNum {
+			if res == l {
+				cp := *l
+				cp.items = append([]lineItem(nil), l.items...)
+				res = &cp
+			}
+			it := &res.items[i]
+			it.runs, it.text = r.e.measureNumber(it.style, r.pageNum), r.pageNum
+			w := runsWidth(it.runs)
+			d := w - it.w
+			it.w = w
+			for k := i + 1; k < len(res.items); k++ {
+				res.items[k].x += d
+			}
+			shift += d
+		}
+	}
+	if shift != 0 && (l.align == "end" || l.align == "center") {
+		if l.align == "center" {
+			shift /= 2
+		}
+		for i := range res.items {
+			res.items[i].x -= shift
+		}
+	}
+	return res
 }
 
 func (r *renderCtx) drawLineText(l *lineBox, x, y float64) {
@@ -562,4 +595,20 @@ func (r *renderCtx) drawLineText(l *lineBox, x, y float64) {
 		r.addLink(it.style.link, x+it.x, y, end-it.x, l.h)
 		idx = j + 1
 	}
+}
+
+// addNumber appends a page number or a reference to one.
+func (ib *inlineBuilder) addNumber(n *Node, text string, current bool) {
+	st := ib.lc.e.styleFor(n)
+	if st.ft == nil || text == "" {
+		return
+	}
+	ib.flushSpace(st)
+	runs := ib.lc.e.measureNumber(st, text)
+	a := atom{kind: aWord, w: runsWidth(runs), runs: runs, style: st, text: text}
+	if current {
+		a.pn = text
+	}
+	ib.atoms = append(ib.atoms, a)
+	ib.atStart = false
 }

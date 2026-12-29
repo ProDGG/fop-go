@@ -1,0 +1,190 @@
+package fo
+
+// Restarting the layout at a page with another column width (FOP: RestartAtLM):
+// the content after the break is laid out again for the new width.
+
+// restartable reports whether the elements of p can be made again; tables go on
+// as they were begun.
+func restartable(p *pos) bool {
+	for ; p != nil; p = p.inner {
+		if b, ok := p.lm.(*block); ok && (b.kind == lkTable || b.box != nil) {
+			return false
+		}
+		if _, ok := p.lm.(*solid); ok {
+			return false
+		}
+	}
+	return true
+}
+
+// restart prepares the flow to go on after element at of seq. It returns the
+// elements that are kept from the old layout.
+func (g *flowGen) restart(seq *blockSeq, at int, lc *lctx) []*elem {
+	els := seq.els[:len(seq.els)-seq.ignoreEnd]
+	var kept []*elem
+	if at >= 0 && at < len(els) && !restartable(els[at].pos) {
+		box := false
+		for at+1 < len(els) {
+			at++
+			e := els[at]
+			box = box || e.isBox()
+			if box {
+				kept = append(kept, e)
+			}
+			if e.pos != nil && restartable(e.pos) {
+				break
+			}
+		}
+	}
+	// the first content after the break
+	j := at + 1
+	for j < len(els) && !hasContentPos(els[j].pos) {
+		j++
+	}
+	if j >= len(els) {
+		return kept
+	}
+	old, ok := els[j].pos.inner.lm.(*block)
+	if !ok {
+		return kept
+	}
+	// items after old may already be part of the sequence
+	g.i = g.itemIndex(old.node)
+	g.cur = nil
+	if !g.load(lc) {
+		return kept
+	}
+	sub, k := inside(els, at, old)
+	if nb, ok := g.cur.(*block); ok && (old.resumed || started(sub, k)) {
+		resume(old, nb, sub, k)
+	}
+	return kept
+}
+
+func (g *flowGen) itemIndex(n *Node) int {
+	for i, it := range g.items {
+		if it == n {
+			return i
+		}
+	}
+	return len(g.items)
+}
+
+func hasContentPos(p *pos) bool { return p != nil && p.inner != nil && p.inner.lm != nil }
+
+// inside lists the elements that belong to b, seen from b; at becomes the index
+// of the last one before the break.
+func inside(els []*elem, at int, b child) (sub []*elem, k int) {
+	k = -1
+	for i, e := range els {
+		if e.pos == nil || e.pos.inner == nil || e.pos.inner.lm != b {
+			continue
+		}
+		c := *e
+		c.pos = e.pos.inner
+		sub = append(sub, &c)
+		if i <= at {
+			k = len(sub) - 1
+		}
+	}
+	return sub, k
+}
+
+func started(els []*elem, at int) bool {
+	for i := 0; i <= at && i < len(els); i++ {
+		if els[i].isBox() {
+			return true
+		}
+	}
+	return false
+}
+
+// resume removes from nb, a new layout of old, what lies before the break.
+func resume(old, nb *block, els []*elem, at int) {
+	nb.bbServed, nb.fvStart, nb.resumed = true, true, true
+	if old.kind == lkItem {
+		var step *listStep
+		for i := 0; i <= at && i < len(els); i++ {
+			if p := els[i].pos; p.inner != nil && p.inner.step != nil {
+				step = p.inner.step
+			}
+		}
+		if step == nil {
+			step = &listStep{to: [2]int{-1, -1}}
+		}
+		part := func(o, n *block, l []*elem, to int) *block {
+			if o == nil || n == nil || to+1 >= len(l) {
+				return nil
+			}
+			if o.resumed || started(l, to) {
+				resume(o, n, l, to)
+			}
+			return n
+		}
+		nb.label = part(old.label, nb.label, old.labelEls, step.to[0])
+		nb.body = part(old.body, nb.body, old.bodyEls, step.to[1])
+		return
+	}
+	j := at + 1
+	for j < len(els) && !hasContentPos(els[j].pos) {
+		j++
+	}
+	if j >= len(els) {
+		nb.kids = nil
+		return
+	}
+	next := els[j].pos.inner.lm
+	k := 0
+	for k < len(old.kids) && old.kids[k] != next {
+		k++
+	}
+	if old.skipped+k >= len(nb.kids) {
+		return
+	}
+	nb.skipped = old.skipped + k
+	nb.kids = nb.kids[nb.skipped:]
+	sub, m := inside(els, at, next)
+	switch t := next.(type) {
+	case *block:
+		if !t.resumed && !started(sub, m) {
+			return
+		}
+	case *lineRun:
+		if !t.resumed && !started(sub, m) {
+			return
+		}
+	}
+	switch t := next.(type) {
+	case *block:
+		if n, ok := nb.kids[0].(*block); ok {
+			resume(t, n, sub, m)
+		}
+	case *lineRun:
+		n, ok := nb.kids[0].(*lineRun)
+		if !ok {
+			return
+		}
+		var ln *lineBox
+		for _, e := range sub[m+1:] {
+			if ln = e.pos.line; ln != nil {
+				break
+			}
+		}
+		if ln == nil {
+			return
+		}
+		var lines []*lineBox
+		if ln.src != nil && len(n.lines) > 0 {
+			lines = ln.src.reflowLines(ln, n.lines[0].w-ln.w)
+		}
+		if lines == nil {
+			lines = []*lineBox{ln}
+		}
+		for _, l := range n.lines {
+			if l.paraID > ln.paraID {
+				lines = append(lines, l)
+			}
+		}
+		n.lines, n.resumed = lines, true
+	}
+}

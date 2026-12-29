@@ -282,7 +282,7 @@ func (lc *lctx) breakParagraph(atoms []atom, po paraOpts, firstInBlock bool, act
 			ratio = rc.ratio
 		}
 		act0 := append([]*inlineDecor(nil), active...)
-		lb := lc.assembleLine(els, atoms, rc, ratio, float64(startIndent)/1000, po, &active)
+		lb := lc.assembleLine(els, atoms, rc, ratio, float64(startIndent)/1000, po, align, &active)
 		lb.act = act0
 		lb.atomStart = off + len(atoms)
 		for k := rc.first; k < rc.last && k < len(els); k++ {
@@ -301,7 +301,7 @@ func (lc *lctx) breakParagraph(atoms []atom, po paraOpts, firstInBlock bool, act
 }
 
 // assembleLine turns the elements of one line into a lineBox.
-func (lc *lctx) assembleLine(els []kelem, atoms []atom, rc lineRec, ratio float64, x0 float64, po paraOpts, active *[]*inlineDecor) *lineBox {
+func (lc *lctx) assembleLine(els []kelem, atoms []atom, rc lineRec, ratio float64, x0 float64, po paraOpts, align string, active *[]*inlineDecor) *lineBox {
 	// skip leading glue/penalties up to the first box (discarded after a break)
 	i := rc.first
 	for i < rc.last && !els[i].isBox() {
@@ -388,7 +388,7 @@ func (lc *lctx) assembleLine(els []kelem, atoms []atom, rc lineRec, ratio float6
 			a.w = runsWidth(runs)
 		}
 	}
-	return lc.buildLine(seq, po, x0, showHyphen, hyAtom, active)
+	return lc.buildLine(seq, po, x0, showHyphen, hyAtom, align, active)
 }
 
 var _ = math.Abs

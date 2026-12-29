@@ -40,7 +40,12 @@ func isZeroWidth(r rune) bool {
 }
 
 // measure converts text into runs (splitting where a fallback font is needed).
-func (e *Engine) measure(style *textStyle, s string) []textRun {
+func (e *Engine) measure(style *textStyle, s string) []textRun { return e.shape(style, s, e.kerning) }
+
+// measureNumber is for page numbers and references to them: FOP does not kern them.
+func (e *Engine) measureNumber(style *textStyle, s string) []textRun { return e.shape(style, s, false) }
+
+func (e *Engine) shape(style *textStyle, s string, kerning bool) []textRun {
 	var runs []textRun
 	var cur *textRun
 	ft := style.ft
@@ -72,7 +77,7 @@ func (e *Engine) measure(style *textStyle, s string) []textRun {
 			extra += style.ws
 		}
 		// pair kerning between consecutive glyphs of the same font (GPOS 'kern')
-		if n := len(cur.glyphs); n > 0 && e.kerning {
+		if n := len(cur.glyphs); n > 0 && kerning {
 			if k := use.Kern(cur.glyphs[n-1].GID, gid); k != 0 {
 				adj := mpt(style.size) * (k * 1000 / use.UnitsPerEm) / 1000
 				cur.glyphs[n-1].Extra += float64(adj) / 1000

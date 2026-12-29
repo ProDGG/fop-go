@@ -15,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/ProDGG/fop-go/internal/fopconf"
 )
 
 func main() {
@@ -35,7 +37,9 @@ func main() {
 	conf := os.Getenv("FOPCONF")
 	if conf == "" {
 		conf = filepath.Join(out, "fop.xconf")
-		must(os.WriteFile(conf, []byte(fopConfig()), 0o644))
+		xml, err := fopconf.Liberation("internal/font/data")
+		must(err)
+		must(os.WriteFile(conf, []byte(xml), 0o644))
 	}
 	bin := filepath.Join(out, "fop-go")
 	must(run("go", "build", "-o", bin, "./cmd/fop-go"))
@@ -74,34 +78,4 @@ func must(err error) {
 		fmt.Fprintln(os.Stderr, "fidelity:", err)
 		os.Exit(1)
 	}
-}
-
-// fopConfig maps the font families fop-go resolves to its bundled Liberation
-// fonts to the same files in FOP.
-func fopConfig() string {
-	var sb strings.Builder
-	sb.WriteString("<fop version=\"1.0\"><renderers><renderer mime=\"application/pdf\"><fonts>\n")
-	for _, fam := range []struct {
-		file  string
-		names []string
-	}{
-		{"LiberationSans", []string{"Liberation Sans", "Helvetica", "Arial", "sans-serif", "SansSerif", "any"}},
-		{"LiberationSerif", []string{"Liberation Serif", "Times", "Times New Roman", "Times Roman", "serif"}},
-		{"LiberationMono", []string{"Liberation Mono", "Courier", "Courier New", "monospace"}},
-	} {
-		for _, st := range []struct{ suffix, style, weight string }{
-			{"Regular", "normal", "normal"}, {"Bold", "normal", "bold"},
-			{"Italic", "italic", "normal"}, {"BoldItalic", "italic", "bold"},
-		} {
-			path, err := filepath.Abs(filepath.Join("internal/font/data", fam.file+"-"+st.suffix+".ttf"))
-			must(err)
-			fmt.Fprintf(&sb, "<font kerning=\"yes\" embed-url=\"file://%s\">", filepath.ToSlash(path))
-			for _, n := range fam.names {
-				fmt.Fprintf(&sb, "<font-triplet name=%q style=%q weight=%q/>", n, st.style, st.weight)
-			}
-			sb.WriteString("</font>\n")
-		}
-	}
-	sb.WriteString("</fonts></renderer></renderers></fop>\n")
-	return sb.String()
 }

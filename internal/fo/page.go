@@ -53,6 +53,7 @@ type pageCtx struct {
 	first, last bool
 	odd         bool
 	blank       bool
+	skipOnly    bool // page-position="only" does not apply: there are more pages
 }
 
 type masterPicker struct {
@@ -117,6 +118,20 @@ func (mp *masterPicker) pick(pc pageCtx) (*pageMaster, error) {
 	return nil, fmt.Errorf("page-sequence-master %q has no page masters", mp.sm.name)
 }
 
+// uses reports whether a conditional reference has the given page-position.
+func (mp *masterPicker) uses(position string) bool {
+	if mp.sm != nil {
+		for _, s := range mp.sm.subs {
+			for _, a := range s.alts {
+				if a.pos == position {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (mp *masterPicker) lookup(ref string) (*pageMaster, error) {
 	m, ok := mp.masters[ref]
 	if !ok {
@@ -140,7 +155,7 @@ func (a altRef) matches(pc pageCtx) bool {
 			return false
 		}
 	case "only":
-		if !(pc.first && pc.last) {
+		if !(pc.first && pc.last) || pc.skipOnly {
 			return false
 		}
 	}
