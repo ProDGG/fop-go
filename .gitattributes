@@ -1,0 +1,2 @@
+*.golden -diff
+*.pdf binary
