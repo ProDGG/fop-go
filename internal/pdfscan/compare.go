@@ -139,9 +139,9 @@ func Format(pages []Content) string {
 	return sb.String()
 }
 
-// Parse reads the output of Format.
+// Parse reads the output of Format. The result is not nil, even without pages.
 func Parse(s string) []Content {
-	var pages []Content
+	pages := []Content{}
 	for _, ln := range strings.Split(s, "\n") {
 		f := strings.Fields(ln)
 		if len(f) == 0 {
