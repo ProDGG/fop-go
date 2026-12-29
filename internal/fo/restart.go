@@ -57,6 +57,20 @@ func (g *flowGen) restart(seq *blockSeq, at int, lc *lctx) []*elem {
 	sub, k := inside(els, at, old)
 	if nb, ok := g.cur.(*block); ok && begun(old, sub, k) {
 		resume(old, nb, sub, k)
+	} else if ok && at < 0 {
+		// the sequence is laid out from its start again; for FOP the blocks
+		// around its first line have shown border and padding already
+		for nb.kind == lkBlock || nb.kind == lkContainer {
+			nb.bbServed, nb.fvStart = true, true
+			if len(nb.kids) == 0 {
+				break
+			}
+			k, ok := nb.kids[0].(*block)
+			if !ok || nb.kind != lkBlock || k.kind != lkBlock || k.node == nil || k.node.Name != "block" {
+				break
+			}
+			nb = k
+		}
 	}
 	return kept
 }
