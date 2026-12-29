@@ -48,6 +48,8 @@ type imageBox struct {
 	img    *imageData
 	w, h   float64 // viewport
 	cw, ch float64 // content size
+	dx, dy float64 // place of the content in the viewport
+	deco   *block  // border, padding and background, or nil
 	clip   bool
 	blk    *frag   // inline-container content (img is nil)
 	base   float64 // ... and its baseline
@@ -119,6 +121,7 @@ type lineBox struct {
 	src       *paraSrc
 	atomStart int
 	act       []*inlineDecor // inline decorations open at the start of the line
+	grown     [2]int         // ascent and descent of the whole line (see place)
 }
 
 type paraSrc struct {
@@ -355,6 +358,7 @@ type paraOpts struct {
 	alignLast string
 	strut     *textStyle
 	nowrap    bool
+	grown     [2]int // see place
 }
 
 func hasContent(as []atom) bool {
@@ -434,7 +438,7 @@ func (lc *lctx) buildLine(atoms []atom, po paraOpts, x0 float64, showHyphen bool
 	for _, o := range open { // still open at the end of the line
 		lb.decors = append(lb.decors, decorSeg{x0: o.x0, x1: x, d: o.d, first: o.f})
 	}
-	lc.place(lb, po.strut)
+	lc.place(lb, po.strut, po.grown)
 	return lb
 }
 

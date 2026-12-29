@@ -59,6 +59,7 @@ func Render(root *Node, opts Options) (*pdf.Document, error) {
 	}
 	e := &Engine{opts: opts, fonts: opts.Fonts, warned: map[string]bool{}, styles: map[*Node]*textStyle{}, links: map[*Node]*linkTarget{},
 		images: map[string]*imageData{}, pxPt: opts.PxPerPt, kerning: !opts.NoKerning}
+	e.checkText(root)
 	var doc *pdf.Document
 	for pass := 0; pass < 6; pass++ {
 		e.ids = map[string]idInfo{}
@@ -84,6 +85,16 @@ func Render(root *Node, opts Options) (*pdf.Document, error) {
 	}
 	e.warn("page number references did not stabilise after several layout passes")
 	return doc, nil
+}
+
+// checkText warns about text that is not shown (see blockOnly).
+func (e *Engine) checkText(n *Node) {
+	if n.lostText {
+		e.warn("text directly in fo:%s is ignored: it has to be in a fo:block", n.Name)
+	}
+	for _, c := range n.Children {
+		e.checkText(c)
+	}
 }
 
 func sameIDs(a, b map[string]idInfo) bool {
@@ -246,10 +257,8 @@ func (s *seqRun) run(startNum int) (next int, err error) {
 	}
 	s.lastNum = fmtPage(b.num, s.pageFmt)
 	b.finishPage()
-	for s.needsBlank(startNum, b.num) {
-		b.num++
-		b.pp.lastNum = b.num
-		b.page = b.pp.page(b.num, true)
+	for fpc := s.forcePageCount(); needsBlank(fpc, startNum, b.num) || (fpc != "no-force" && b.num < b.pp.lastNum); {
+		b.newPage(true)
 		b.finishPage()
 	}
 	for _, id := range []string{ps.Props["id"], flowID(ps)} {
@@ -371,9 +380,9 @@ func (s *seqRun) forcePageCount() string {
 }
 
 // needsBlank reports whether a blank page has to follow page number last.
-func (s *seqRun) needsBlank(first, last int) bool {
+func needsBlank(forcePageCount string, first, last int) bool {
 	n := last - first + 1
-	switch s.forcePageCount() {
+	switch forcePageCount {
 	case "even":
 		return n%2 != 0
 	case "odd":

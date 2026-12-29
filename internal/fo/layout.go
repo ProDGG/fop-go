@@ -405,7 +405,7 @@ func (bb *blockBuilder) flush() {
 // emptyLine is a blank line (height of the block's strut).
 func (lc *lctx) emptyLine(po paraOpts) *lineBox {
 	lb := &lineBox{w: po.width}
-	lc.place(lb, po.strut)
+	lc.place(lb, po.strut, po.grown)
 	return lb
 }
 
@@ -868,77 +868,118 @@ func (lc *lctx) foreignAtom(c *Node) (atom, bool) {
 	return atom{}, false
 }
 
+// graphicAtomFor sizes a graphic and its viewport (FOP: ImageLayout).
 func (lc *lctx) graphicAtomFor(c *Node, im *imageData) (atom, bool) {
-	e := lc.e
 	cw := lc.contentW()
-	ow, oh := im.wPt, im.hPt
-	vw, vh := -1.0, -1.0
-	if v, ok := lc.length(c, "width", cw); ok {
-		vw = v
-	} else if v, ok := lc.length(c, "inline-progression-dimension", cw); ok {
-		vw = v
+	iw, ih := mpt(im.wPt), mpt(im.hPt)
+	// a dimension of the viewport or of the content, -1 for auto
+	get := func(pct float64, names ...string) int {
+		for _, name := range names {
+			if v, ok := lc.length(c, name, pct); ok {
+				return mpt(v)
+			}
+		}
+		return -1
 	}
-	if v, ok := lc.length(c, "height", cw); ok {
-		vh = v
-	} else if v, ok := lc.length(c, "block-progression-dimension", cw); ok {
-		vh = v
+	ipd := get(cw, "width", "inline-progression-dimension", "inline-progression-dimension.optimum", "inline-progression-dimension.minimum")
+	bpd := get(lc.pctH, "height", "block-progression-dimension", "block-progression-dimension.optimum", "block-progression-dimension.minimum")
+	maxW, minW := get(cw, "inline-progression-dimension.maximum", "max-width"), get(cw, "inline-progression-dimension.minimum", "min-width")
+	maxH, minH := get(lc.pctH, "block-progression-dimension.maximum", "max-height"), get(lc.pctH, "block-progression-dimension.minimum", "min-height")
+	// width="..." stands for minimum, optimum and maximum
+	if v := get(cw, "width", "inline-progression-dimension"); v != -1 {
+		minW, maxW = v, v
 	}
-	cwSpec := strings.TrimSpace(c.Props["content-width"])
-	chSpec := strings.TrimSpace(c.Props["content-height"])
+	if v := get(lc.pctH, "height", "block-progression-dimension"); v != -1 {
+		minH, maxH = v, v
+	}
+	fits := false
+	content := func(name string, view, own int) int {
+		spec := strings.TrimSpace(c.Props[name])
+		switch spec {
+		case "", "auto":
+			return -1
+		case "scale-to-fit", "scale-down-to-fit", "scale-up-to-fit":
+			fits = true
+			if view == -1 || (spec == "scale-down-to-fit" && own <= view) || (spec == "scale-up-to-fit" && own >= view) {
+				return -1
+			}
+			return view
+		}
+		if v, ok := lc.parseCW(c, spec, pt(own), cw); ok {
+			return mpt(v)
+		}
+		return -1
+	}
+	w, h := content("content-width", ipd, iw), content("content-height", bpd, ih)
+	limit := func(v, lo, hi int, spec string) int {
+		if hi != -1 && spec != "scale-up-to-fit" {
+			v = min(v, hi)
+		}
+		if lo != -1 && spec != "scale-down-to-fit" {
+			v = max(v, lo)
+		}
+		return v
+	}
+	wSpec, hSpec := strings.TrimSpace(c.Props["content-width"]), strings.TrimSpace(c.Props["content-height"])
 	uniform := c.Props["scaling"] != "non-uniform"
-	var iw, ih float64 = ow, oh
+	dw, dh := iw, ih // the size taken when nothing else is asked for
+	if fits && iw > 0 && ih > 0 {
+		ew, eh := limit(iw, minW, maxW, wSpec), limit(ih, minH, maxH, hSpec)
+		dw, dh = ew, eh
+		if r1, r2 := float64(ew)/float64(iw), float64(eh)/float64(ih); uniform && r1 < r2 {
+			dh = int(r1 * float64(ih))
+		} else if uniform && r1 > r2 {
+			dw = int(r2 * float64(iw))
+		}
+	}
 	switch {
-	case cwSpec == "scale-to-fit" || chSpec == "scale-to-fit":
-		fw, fh := vw, vh
-		if fw < 0 {
-			fw = math.Inf(1)
-		}
-		if fh < 0 {
-			fh = math.Inf(1)
-		}
-		if math.IsInf(fw, 1) && math.IsInf(fh, 1) {
-			fw, fh = ow, oh
-		}
-		if uniform {
-			s := math.Min(fw/ow, fh/oh)
-			iw, ih = ow*s, oh*s
-		} else {
-			if !math.IsInf(fw, 1) {
-				iw = fw
-			}
-			if !math.IsInf(fh, 1) {
-				ih = fh
-			}
-		}
-	default:
-		var wset, hset bool
-		if cwSpec != "" && cwSpec != "auto" {
-			if v, ok := lc.parseCW(c, cwSpec, ow, cw); ok {
-				iw, wset = v, true
-			}
-		}
-		if chSpec != "" && chSpec != "auto" {
-			if v, ok := lc.parseCW(c, chSpec, oh, cw); ok {
-				ih, hset = v, true
-			}
-		}
-		if wset && !hset && uniform {
-			ih = oh * iw / ow
-		} else if hset && !wset && uniform {
-			iw = ow * ih / oh
+	case w == -1 && h == -1:
+		w, h = dw, dh
+	case dw == 0 || dh == 0:
+		w, h = max(w, 0), max(h, 0)
+	case w == -1:
+		w = int(float64(dw) * float64(h) / float64(dh))
+	case h == -1:
+		h = int(float64(dh) * float64(w) / float64(dw))
+	case uniform:
+		if r1, r2 := float64(w)/float64(dw), float64(h)/float64(dh); r1 < r2 {
+			h = int(r1 * float64(dh))
+		} else if r1 > r2 {
+			w = int(r2 * float64(dw))
 		}
 	}
-	box := &imageBox{img: im, cw: iw, ch: ih, w: iw, h: ih}
-	if vw >= 0 {
-		box.w = vw
+	if ipd == -1 {
+		ipd = limit(w, minW, maxW, wSpec)
 	}
-	if vh >= 0 {
-		box.h = vh
+	if bpd == -1 {
+		bpd = limit(h, minH, maxH, hSpec)
 	}
-	if box.w < iw-0.01 || box.h < ih-0.01 {
+	box := &imageBox{img: im, cw: pt(w), ch: pt(h), w: pt(ipd), h: pt(bpd)}
+	switch c.Get("overflow") {
+	case "hidden", "error-if-overflow":
 		box.clip = true
 	}
-	return atom{kind: aBox, w: box.w, img: box, style: e.styleFor(c)}, true
+	switch alignValue(c.Get("text-align")) {
+	case "center":
+		box.dx = pt((ipd - w) / 2)
+	case "end":
+		box.dx = pt(ipd - w)
+	}
+	switch c.Get("display-align") {
+	case "center":
+		box.dy = pt((bpd - h) / 2)
+	case "after":
+		box.dy = pt(bpd - h)
+	}
+	deco := newBlock()
+	lc.boxProps(c, deco, cw)
+	deco.ids = nil
+	if deco.deco(0)+deco.deco(1)+deco.deco(2)+deco.deco(3) > 0 || deco.bg.A > 0 || deco.bgImg != nil {
+		box.deco = deco
+		box.w += deco.deco(1) + deco.deco(3)
+		box.h += deco.deco(0) + deco.deco(2)
+	}
+	return atom{kind: aBox, w: box.w, img: box, style: lc.e.styleFor(c)}, true
 }
 
 func (lc *lctx) parseCW(c *Node, spec string, intrinsic, cw float64) (float64, bool) {

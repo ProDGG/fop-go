@@ -92,21 +92,22 @@ func (r *renderCtx) drawImage(ib *imageBox, x, y float64) {
 		ib.blk.render(r, x, y)
 		return
 	}
+	vw, vh := ib.w, ib.h
+	if d := ib.deco; d != nil {
+		r.drawDecor(d, d.b, x, y, vw, vh)
+		x, y = x+d.deco(3), y+d.deco(0)
+		vw, vh = vw-d.deco(3)-d.deco(1), vh-d.deco(0)-d.deco(2)
+	}
+	if ib.clip {
+		r.clipStart(x, y, vw, vh)
+		defer r.clipEnd()
+	}
+	x, y = x+ib.dx, y+ib.dy
 	if ib.img.svg != nil {
-		if ib.clip {
-			r.clipStart(x, y, ib.w, ib.h)
-			defer r.clipEnd()
-		}
 		r.drawSVG(ib.img.svg, x, y, ib.cw, ib.ch)
 		return
 	}
 	im := r.e.pdfImage(r.doc, ib.img)
-	if ib.clip {
-		r.clipStart(x, y, ib.w, ib.h)
-		r.pg.DrawImage(im, x, r.py(y+ib.ch), ib.cw, ib.ch)
-		r.clipEnd()
-		return
-	}
 	r.pg.DrawImage(im, x, r.py(y+ib.ch), ib.cw, ib.ch)
 }
 

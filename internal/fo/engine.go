@@ -44,6 +44,7 @@ type Engine struct {
 	links   map[*Node]*linkTarget
 	images  map[string]*imageData
 	ids     map[string]idInfo // from the pass in progress
+	lastSeq *seqRun           // sequence that made the latest last page
 	prevIDs map[string]idInfo // from the previous pass
 	cited   bool              // page-number-citation seen
 	cites   map[string]bool   // ids cited in the pass in progress

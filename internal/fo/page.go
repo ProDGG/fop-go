@@ -184,8 +184,8 @@ func (a altRef) matches(pc pageCtx) bool {
 
 // ---------- parsing ----------
 
-// FOP defaults (foproperties.xml): page-width 8in, page-height 11in.
-const defPageW, defPageH = 612.0, 792.0
+// FOP defaults (FopFactoryConfig): page-width 8.26in, page-height 11in.
+const defPageW, defPageH = 594.72, 792.0
 
 func (e *Engine) parseMasters(root *Node) (map[string]*pageMaster, map[string]*seqMaster, error) {
 	masters := map[string]*pageMaster{}

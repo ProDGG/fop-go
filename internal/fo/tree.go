@@ -21,6 +21,13 @@ var structural = map[string]bool{
 	"repeatable-page-master-reference": true, "color-profile": true,
 }
 
+// blockOnly are the elements that hold only block-level content; as in FOP
+// text directly inside them is not shown.
+var blockOnly = map[string]bool{
+	"flow": true, "static-content": true, "block-container": true, "table-cell": true, "table-caption": true,
+	"list-item-label": true, "list-item-body": true, "footnote-body": true, "float": true, "inline-container": true,
+}
+
 // BuildTree converts the FO result document into a Node tree.
 func BuildTree(doc *xmldom.Node) (*Node, error) {
 	root := doc.DocumentElement()
@@ -59,7 +66,8 @@ func buildNode(el *xmldom.Node, parent *Node) *Node {
 			if structural[n.Name] && strings.TrimSpace(c.Value) == "" {
 				continue
 			}
-			if n.Name == "#text" {
+			if blockOnly[n.Name] {
+				n.lostText = n.lostText || strings.TrimSpace(c.Value) != ""
 				continue
 			}
 			n.Children = append(n.Children, &Node{Name: "#text", Text: c.Value, Parent: n})

@@ -397,9 +397,10 @@ func runsWidthMpt(rs []textRun) int { return mpt(runsWidth(rs)) }
 
 // reflowLines re-breaks the paragraph from the start of line l0 with a width
 // changed by delta; the new lines continue l0's numbering.
-func (ps *paraSrc) reflowLines(l0 *lineBox, delta float64) []*lineBox {
+func (ps *paraSrc) reflowLines(l0 *lineBox, delta float64, grown [2]int) []*lineBox {
 	po := ps.po
 	po.width += delta
+	po.grown = grown
 	start := l0.atomStart
 	if start > len(ps.atoms) {
 		return nil

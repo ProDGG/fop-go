@@ -224,11 +224,19 @@ func (l *lineAlign) of(n *Node) *alignCtx {
 
 // place computes height and baseline of a line (LineLayoutManager.
 // makeLineBreakPosition) and the position of its items.
-func (lc *lctx) place(lb *lineBox, strut *textStyle) {
+//
+// grown are the ascent and descent of the line placed last when the layout of a
+// paragraph starts again after it: its lines share one context (FOP resizes it
+// for every line), so that text set directly in the block takes up as much.
+func (lc *lctx) place(lb *lineBox, strut *textStyle, grown [2]int) {
 	if strut == nil || strut.ft == nil {
 		return
 	}
 	l := &lineAlign{e: lc.e, root: rootAlign(strut), block: strut.node, m: map[*Node]*alignCtx{}}
+	if h := grown[0] + grown[1]; h > 0 {
+		l.root.h, l.root.ap = h, grown[0]
+		l.root.table.beforeEdge, l.root.table.afterEdge = grown[0], -grown[1]
+	}
 	lead, follow := strut.ascDescMpt()
 	lh := mpt(strut.lh)
 	before := (lh - lead - follow) / 2
@@ -273,6 +281,7 @@ func (lc *lctx) place(lb *lineBox, strut *textStyle) {
 	}
 	follow = max(follow, ignored-lead)
 	lb.h, lb.base = pt(before+lead+follow+after), pt(before+lead)
+	lb.grown = [2]int{lead, follow}
 	// now the edges of the line are known
 	l.root.h, l.root.ap = lead+follow, lead
 	l.root.table.beforeEdge, l.root.table.afterEdge = lead, -follow

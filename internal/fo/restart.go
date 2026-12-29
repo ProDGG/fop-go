@@ -173,15 +173,24 @@ func resume(old, nb *block, els []*elem, at int) {
 		if ln == nil {
 			return
 		}
+		var grown [2]int
+		for i := m; i >= 0 && grown[1] == 0; i-- {
+			if l := sub[i].pos.line; l != nil {
+				grown = l.grown
+			}
+		}
 		var lines []*lineBox
 		if ln.src != nil && len(n.lines) > 0 {
-			lines = ln.src.reflowLines(ln, n.lines[0].w-ln.w)
+			lines = ln.src.reflowLines(ln, n.lines[0].w-ln.w, grown)
 		}
 		if lines == nil {
 			lines = []*lineBox{ln}
 		}
 		for _, l := range n.lines {
 			if l.paraID > ln.paraID {
+				if l.src != nil {
+					l.src.lc.place(l, l.src.po.strut, grown)
+				}
 				lines = append(lines, l)
 			}
 		}

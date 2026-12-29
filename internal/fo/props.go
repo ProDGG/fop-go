@@ -21,6 +21,8 @@ type Node struct {
 
 	fs     float64
 	fsDone bool
+
+	lostText bool // text directly inside an element of blocks
 }
 
 // inherited and initial are derived from Apache FOP's property definitions

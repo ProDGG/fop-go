@@ -119,6 +119,12 @@ func (pp *pageProvider) create(num int, blank bool) *outPage {
 	p := &outPage{pm: pm, num: num, blank: blank, last: last, only: only}
 	p.addSpan(pp.spanAll)
 	pp.pages = append(pp.pages, p)
+	switch {
+	case last:
+		pp.s.e.lastSeq = pp.s
+	case !pc.first:
+		pp.s.e.lastSeq = nil
+	}
 	return p
 }
 
@@ -494,15 +500,16 @@ func (b *pageBreaker) lastPageDiffers(alg *pageBreaking, n int) bool {
 	if !pp.picker.uses("last") || pp.picker.uses("only") {
 		return false
 	}
-	p, _, _, cols := pp.column(0)
+	p, _, _, cols := pp.column(pp.startCol) // sic: the column counts twice
 	changed := b.prevCols > 0 && b.prevCols != cols
 	b.prevCols = cols
 	if (cols > 1 && n%cols == 0) || changed {
 		return false
 	}
 	mp := pp.picker // a copy: the page is not taken
-	last, err := mp.pick(pageCtx{first: len(pp.pages) == pp.first, odd: p.num%2 != 0, last: true})
-	if err != nil || colWidth(&outPage{pm: last}) == colWidth(p) {
+	last, err := mp.pick(pageCtx{first: len(pp.pages) == pp.first, odd: len(pp.pages)%2 != 0, last: true})
+	// FOP leaves out a sequence that follows one with such a last page
+	if seq := b.s.e.lastSeq; err != nil || (seq != nil && seq != b.s) || colWidth(&outPage{pm: last}) == colWidth(p) {
 		return false
 	}
 	if ln := alg.lastPage; ln != nil {
@@ -603,7 +610,7 @@ func (b *pageBreaker) onFirstPage(part int) bool {
 }
 
 func (b *pageBreaker) setLast(num int) {
-	if b.s.needsBlank(b.pp.first, num) {
+	if needsBlank(b.s.ps.Props["force-page-count"], b.pp.first, num) {
 		num++
 	}
 	b.pp.lastNum = num
