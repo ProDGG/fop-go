@@ -4,7 +4,9 @@
 //
 // Without arguments testdata/fidelity/*.fo is used. Needs java, a FOP 2.x
 // classpath in $FOPLIBS and poppler-utils (pdftotext). Output goes to $OUT
-// (default /tmp/fidelity).
+// (default /tmp/fidelity). Unless $FOPCONF names a configuration, one is
+// generated that gives FOP the Liberation fonts bundled with fop-go, so that
+// both sides lay out the same glyphs.
 package main
 
 import (
@@ -30,6 +32,11 @@ func main() {
 	if len(files) == 0 {
 		files, _ = filepath.Glob("testdata/fidelity/*.fo")
 	}
+	conf := os.Getenv("FOPCONF")
+	if conf == "" {
+		conf = filepath.Join(out, "fop.xconf")
+		must(os.WriteFile(conf, []byte(fopConfig()), 0o644))
+	}
 	bin := filepath.Join(out, "fop-go")
 	must(run("go", "build", "-o", bin, "./cmd/fop-go"))
 	cmpBin := filepath.Join(out, "pdfcmp")
@@ -38,10 +45,7 @@ func main() {
 		n := strings.TrimSuffix(filepath.Base(f), ".fo")
 		ref, mine := filepath.Join(out, n+".ref.pdf"), filepath.Join(out, n+".pdf")
 		args := []string{"-Djava.awt.headless=true", "-cp", filepath.Join(libs, "*"), "org.apache.fop.cli.Main"}
-		if c := os.Getenv("FOPCONF"); c != "" {
-			args = append(args, "-c", c)
-		}
-		args = append(args, "-fo", f, "-pdf", ref)
+		args = append(args, "-c", conf, "-fo", f, "-pdf", ref)
 		if o, err := exec.Command("java", args...).CombinedOutput(); err != nil {
 			os.WriteFile(filepath.Join(out, n+".ref.log"), o, 0o644)
 			fmt.Printf("FOP failed on %s (see %s.ref.log)\n", n, filepath.Join(out, n))
@@ -70,4 +74,34 @@ func must(err error) {
 		fmt.Fprintln(os.Stderr, "fidelity:", err)
 		os.Exit(1)
 	}
+}
+
+// fopConfig maps the font families fop-go resolves to its bundled Liberation
+// fonts to the same files in FOP.
+func fopConfig() string {
+	var sb strings.Builder
+	sb.WriteString("<fop version=\"1.0\"><renderers><renderer mime=\"application/pdf\"><fonts>\n")
+	for _, fam := range []struct {
+		file  string
+		names []string
+	}{
+		{"LiberationSans", []string{"Liberation Sans", "Helvetica", "Arial", "sans-serif", "SansSerif", "any"}},
+		{"LiberationSerif", []string{"Liberation Serif", "Times", "Times New Roman", "Times Roman", "serif"}},
+		{"LiberationMono", []string{"Liberation Mono", "Courier", "Courier New", "monospace"}},
+	} {
+		for _, st := range []struct{ suffix, style, weight string }{
+			{"Regular", "normal", "normal"}, {"Bold", "normal", "bold"},
+			{"Italic", "italic", "normal"}, {"BoldItalic", "italic", "bold"},
+		} {
+			path, err := filepath.Abs(filepath.Join("internal/font/data", fam.file+"-"+st.suffix+".ttf"))
+			must(err)
+			fmt.Fprintf(&sb, "<font kerning=\"yes\" embed-url=\"file://%s\">", filepath.ToSlash(path))
+			for _, n := range fam.names {
+				fmt.Fprintf(&sb, "<font-triplet name=%q style=%q weight=%q/>", n, st.style, st.weight)
+			}
+			sb.WriteString("</font>\n")
+		}
+	}
+	sb.WriteString("</fonts></renderer></renderers></fop>\n")
+	return sb.String()
 }

@@ -1,6 +1,7 @@
 package xhr
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -312,10 +313,13 @@ func buildBaseFamilies() map[string]*FontFamily {
 
 // AddFont registers a TrueType font under family (replacing nothing; members
 // are added to the family and sorted by weight).
-func (fe *FontEngine) AddFont(family string, data []byte) error {
-	ft, err := font.Parse(data)
-	if err != nil {
-		return err
+func (fe *FontEngine) AddFont(f FontData) error {
+	family, ft := f.Family, f.Font
+	if ft == nil {
+		var err error
+		if ft, err = font.Parse(f.Data); err != nil {
+			return fmt.Errorf("font %q: %w", family, err)
+		}
 	}
 	fe.mu.Lock()
 	defer fe.mu.Unlock()

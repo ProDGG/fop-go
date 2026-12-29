@@ -60,6 +60,9 @@ type FontSpec struct {
 // dv is a resolved property value.
 type dv struct {
 	vals []Value
+	// owner is the style the value was declared on: relative lengths (em, %)
+	// that are inherited stay relative to that element.
+	owner *Style
 }
 
 func (d *dv) ident() string {
@@ -182,7 +185,7 @@ func (s *Style) value(name string) *dv {
 			res = initialValue(name)
 		}
 	case decl != nil && !decl.Initial:
-		res = &dv{vals: decl.Vals}
+		res = &dv{vals: decl.Vals, owner: s}
 	default:
 		info := propTable[name]
 		if decl == nil && info.inherits && s.parent != nil {
@@ -254,6 +257,9 @@ func (s *Style) FloatProportional(name string, base float32) float32 {
 	case VNumber:
 		return float32(v.Num)
 	case VLength, VPercent:
+		if o := s.value(name).owner; o != nil {
+			return o.calcLength(name, v, base)
+		}
 		return s.calcLength(name, v, base)
 	}
 	return 0

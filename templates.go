@@ -22,7 +22,7 @@ import (
 //
 // xsl:import, xsl:include, document() and relative image paths are resolved
 // inside the same fs.FS (relative to the stylesheet that refers to them). The
-// stylesheets are compiled on first use and cached, so a Templates value is
+// stylesheets are compiled on first use and cached, and so are the fonts; a Templates value is
 // meant to be created once and shared: it is safe for concurrent use.
 type Templates struct {
 	fsys  fs.FS
@@ -39,6 +39,7 @@ type tplCache struct {
 // every Render call (fonts, SourceRoot, Params, MaxPages, ...); BaseDir and
 // XSLBase are not used, because every path is resolved inside fsys.
 func NewTemplates(fsys fs.FS, opts Options) *Templates {
+	opts.fonts = &fontCache{fo: sync.OnceValues(opts.loadFonts), html: sync.OnceValues(opts.loadHTMLFonts)}
 	return &Templates{fsys: fsys, opts: opts, cache: &tplCache{m: map[string]*xslt.Stylesheet{}}}
 }
 

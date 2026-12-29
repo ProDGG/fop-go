@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/ProDGG/fop-go/internal/fo"
@@ -66,6 +67,7 @@ type Options struct {
 	// AllowRemote permits http(s) image URLs.
 	AllowRemote bool
 	readFile    func(path string) ([]byte, error) // set for templates in an fs.FS
+	fonts       *fontCache                        // set when fonts are shared between runs
 	// MaxPages aborts rendering with ErrPageLimit when the document needs more
 	// pages: a guard against runaway layouts (e.g. a huge font size coming
 	// from the data). 0 means DefaultMaxPages, a negative value no limit.
@@ -91,7 +93,8 @@ func (o Options) maxPages() int {
 	return o.MaxPages
 }
 
-func (o Options) fontManager() (*font.Manager, error) {
+// loadFonts builds the font manager of the FO engine.
+func (o Options) loadFonts() (*font.Manager, error) {
 	m := font.NewManager()
 	m.Warn = o.Warn
 	if o.NoSystemFonts {
@@ -101,19 +104,71 @@ func (o Options) fontManager() (*font.Manager, error) {
 		m.AddDir(d)
 	}
 	for _, f := range o.Fonts {
-		data := f.Data
-		if data == nil {
-			var err error
-			data, err = os.ReadFile(f.Path)
-			if err != nil {
-				return nil, fmt.Errorf("fop: font %q: %w", f.Family, err)
-			}
+		data, err := f.read()
+		if err != nil {
+			return nil, err
 		}
 		if err := m.AddFont(f.Family, f.Weight, f.Italic, data); err != nil {
 			return nil, fmt.Errorf("fop: font %q: %w", f.Family, err)
 		}
 	}
 	return m, nil
+}
+
+// loadHTMLFonts parses Options.Fonts for the HTML engine.
+func (o Options) loadHTMLFonts() ([]xhr.FontData, error) {
+	var out []xhr.FontData
+	for _, f := range o.Fonts {
+		data, err := f.read()
+		if err != nil {
+			return nil, err
+		}
+		ft, err := font.Parse(data)
+		if err != nil {
+			return nil, fmt.Errorf("fop: font %q: %w", f.Family, err)
+		}
+		out = append(out, xhr.FontData{Family: f.Family, Font: ft})
+	}
+	return out, nil
+}
+
+func (f FontSpec) read() ([]byte, error) {
+	if f.Data != nil {
+		return f.Data, nil
+	}
+	data, err := os.ReadFile(f.Path)
+	if err != nil {
+		return nil, fmt.Errorf("fop: font %q: %w", f.Family, err)
+	}
+	return data, nil
+}
+
+// fontCache keeps the fonts of Options parsed between runs (see Templates).
+type fontCache struct {
+	fo   func() (*font.Manager, error)
+	html func() ([]xhr.FontData, error)
+}
+
+func (o Options) fontManager() (*font.Manager, error) {
+	if o.fonts != nil {
+		return o.fonts.fo()
+	}
+	return o.loadFonts()
+}
+
+func (o Options) htmlFonts() ([]xhr.FontData, error) {
+	if o.fonts != nil {
+		return o.fonts.html()
+	}
+	return o.loadHTMLFonts()
+}
+
+// recoverError turns a panic into an error, so that a defect in this package
+// that some document triggers does not take the calling program down.
+func recoverError(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("fop: internal error: %v\n%s", r, debug.Stack())
+	}
 }
 
 // Transform applies an XSLT stylesheet to an XML document and returns the
@@ -140,7 +195,8 @@ func transformBytes(xmlData, xslData []byte, opts Options, xmlPath string) (*xml
 }
 
 // runStylesheet applies a compiled stylesheet to the XML input.
-func runStylesheet(ss *xslt.Stylesheet, xmlData []byte, opts Options, xmlPath string) (*xmldom.Node, error) {
+func runStylesheet(ss *xslt.Stylesheet, xmlData []byte, opts Options, xmlPath string) (res *xmldom.Node, err error) {
+	defer recoverError(&err)
 	src, err := xmldom.ParseBytes(xmlData)
 	if err != nil {
 		return nil, fmt.Errorf("parsing XML input: %w", err)
@@ -219,7 +275,8 @@ func SerializeFO(doc *xmldom.Node) []byte {
 }
 
 // RenderFODocument renders an already parsed XSL-FO tree.
-func RenderFODocument(doc *xmldom.Node, w io.Writer, opts Options) error {
+func RenderFODocument(doc *xmldom.Node, w io.Writer, opts Options) (err error) {
+	defer recoverError(&err)
 	if isHTMLDocument(doc) {
 		return renderHTMLDocument(doc, w, opts)
 	}
@@ -361,8 +418,15 @@ func renderHTMLDocument(doc *xmldom.Node, w io.Writer, opts Options) error {
 		base = "."
 	}
 	xo := xhr.Options{
-		Title: opts.Title, Author: opts.Author, MaxPages: opts.maxPages(),
+		Title: opts.Title, Author: opts.Author, Subject: opts.Subject, Keywords: opts.Keywords,
+		Creator: opts.Creator, Producer: opts.Producer, NoCompress: opts.NoCompress, Warn: opts.Warn, MaxPages: opts.maxPages(),
 		ResolveResource: func(uri string) ([]byte, error) {
+			if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
+				if !opts.AllowRemote {
+					return nil, fmt.Errorf("remote images are disabled (enable AllowRemote)")
+				}
+				return fo.FetchRemote(uri)
+			}
 			if strings.HasPrefix(uri, "file:") {
 				uri = strings.TrimPrefix(strings.TrimPrefix(uri, "file://"), "file:")
 			}
@@ -375,15 +439,9 @@ func renderHTMLDocument(doc *xmldom.Node, w io.Writer, opts Options) error {
 			return os.ReadFile(uri)
 		},
 	}
-	for _, f := range opts.Fonts {
-		data := f.Data
-		if data == nil {
-			var err error
-			if data, err = os.ReadFile(f.Path); err != nil {
-				return fmt.Errorf("fop: font %q: %w", f.Family, err)
-			}
-		}
-		xo.Fonts = append(xo.Fonts, xhr.FontData{Family: f.Family, Data: data})
+	var err error
+	if xo.Fonts, err = opts.htmlFonts(); err != nil {
+		return err
 	}
 	// The reference pipeline serialises the stylesheet result (xsl:output
 	// indent="yes") and parses it again, which re-introduces the layout

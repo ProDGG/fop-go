@@ -32,6 +32,20 @@ type imageData struct {
 	svg    *svgDoc
 }
 
+// FetchRemote downloads an http(s) resource.
+func FetchRemote(src string) ([]byte, error) {
+	cl := &http.Client{Timeout: 30 * time.Second}
+	resp, err := cl.Get(src)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %s", resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+}
+
 func (e *Engine) readSource(src string) ([]byte, error) {
 	src = unwrapURL(src)
 	switch {
@@ -50,16 +64,7 @@ func (e *Engine) readSource(src string) ([]byte, error) {
 		if !e.opts.AllowRemote {
 			return nil, fmt.Errorf("remote images are disabled (enable AllowRemote)")
 		}
-		cl := &http.Client{Timeout: 30 * time.Second}
-		resp, err := cl.Get(src)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("HTTP %s", resp.Status)
-		}
-		return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		return FetchRemote(src)
 	}
 	p := strings.TrimPrefix(src, "file://")
 	if u, err := url.PathUnescape(p); err == nil && strings.HasPrefix(src, "file:") {
@@ -134,6 +139,9 @@ func decodeImage(data []byte) (*imageData, error) {
 	case bytes.HasPrefix(data, []byte("\x89PNG")):
 		return decodePNG(data)
 	case bytes.HasPrefix(data, []byte("GIF8")):
+		if err := pdf.CheckImageSize(data); err != nil {
+			return nil, err
+		}
 		g, err := gif.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, err
@@ -183,6 +191,9 @@ func decodeJPEG(data []byte) (*imageData, error) {
 }
 
 func decodePNG(data []byte) (*imageData, error) {
+	if err := pdf.CheckImageSize(data); err != nil {
+		return nil, err
+	}
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err

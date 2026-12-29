@@ -134,7 +134,7 @@ final class ReportRenderer {
 
     // ---- HTML -> PDF ----
 
-    private byte[] toPdf(String html) throws Exception {
+    byte[] toPdf(String html) throws Exception {
         ITextRenderer r = new ITextRenderer();
         r.getSharedContext().setReplacedElementFactory(new SvgImages(r.getOutputDevice()));
         registerFonts(r);

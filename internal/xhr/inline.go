@@ -1123,7 +1123,7 @@ func positionVertically(lc *LayoutContext, container, cur *Box, marker *MarkerDa
 	cur.paintingHeight = paintingBottom - paintingTop
 }
 
-func (box *Box) saveLine(lc *LayoutContext, current *Box, minHeight, maxAvail int, pendingFloats *[]*floatLayoutResult, pendingInlineLayers *[]*Layer, marker *MarkerData, contentStart int, alwaysBreak bool) {
+func (box *Box) saveLine(lc *LayoutContext, current *Box, minHeight, maxAvail int, pendingFloats *[]*floatLayoutResult, pendingInlineLayers *[]*Layer, hasFirstLine bool, marker *MarkerData, contentStart int, alwaysBreak bool) {
 	current.contentStart = contentStart
 	current.prunePendingInlineBoxes()
 	total := positionHorizontallyBox(current, 0)
@@ -1141,6 +1141,14 @@ func (box *Box) saveLine(lc *LayoutContext, current *Box, minHeight, maxAvail in
 			l.positionChildren(lc)
 		}
 		*pendingInlineLayers = nil
+	}
+	if hasFirstLine && current.isFirstLine() {
+		lc.firstLines.clear()
+		st := box.Style
+		if box.Kind == KAnon {
+			st = box.parent.Style
+		}
+		box.styleText(lc, st)
 	}
 	if len(*pendingFloats) > 0 {
 		for _, r := range *pendingFloats {
@@ -1244,6 +1252,11 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 	var pendingFloats []*floatLayoutResult
 	var pendingInlineLayers []*Layer
 	pendingLeftMBP, pendingRightMBP := 0, 0
+	hasFirstLine := lc.firstLines.has()
+	if hasFirstLine {
+		box.styleText(lc, lc.firstLines.deriveAll(box.Style))
+	}
+	needFirstLetter := lc.firstLetters.has()
 	zeroWidthInlineBlock := false
 	lineOffset := 0
 
@@ -1301,48 +1314,59 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 				if len(ctx.startSubstring()) == 0 {
 					break
 				}
-				ctx.saveEnd()
-				text := layoutText(iB.style, remaining-fit, ctx)
-				if ctx.unbreakable && !currentLine.containsContent {
-					delta := lc.bfc().fm.nextLineBoxDelta(lc.bfc(), currentLine, maxAvail)
-					if delta > 0 {
-						currentLine.y += delta
-						currentLine.calcCanvasLocation()
-						remaining = maxAvail
-						remaining -= lc.bfc().fm.floatDistance(lc.bfc(), currentLine, maxAvail)
-						ctx.resetEnd()
-						continue
-					}
-				}
-				if !ctx.unbreakable || (ctx.unbreakable && !currentLine.containsContent) {
-					if iB.contentFunction != nil {
-						text.fn = iB.contentFunction
-					}
-					text.trimmedLeading = trimmedLeading
-					if text.fn != nil {
-						currentLine.containsDynamicFn = true
-					}
-					currentIB.addInlineChild(lc, text, true)
-					currentLine.containsContent = true
-					ctx.start = ctx.end
-					remaining -= text.width
+				if needFirstLetter && !ctx.isFinished() {
+					remaining -= addFirstLetterBox(lc, currentLine, currentIB, ctx, maxAvail, remaining).inlineWidth
 					if currentIB.startsHere {
-						mbp := currentIB.Style.MarginBorderPadding(maxAvail, Left)
-						pendingLeftMBP -= mbp
-						remaining -= mbp
+						pendingLeftMBP -= currentIB.Style.MarginBorderPadding(maxAvail, Left)
 					}
+					needFirstLetter = false
 				} else {
-					ctx.resetEnd()
+					ctx.saveEnd()
+					text := layoutText(iB.style, remaining-fit, ctx)
+					if ctx.unbreakable && !currentLine.containsContent {
+						delta := lc.bfc().fm.nextLineBoxDelta(lc.bfc(), currentLine, maxAvail)
+						if delta > 0 {
+							currentLine.y += delta
+							currentLine.calcCanvasLocation()
+							remaining = maxAvail
+							remaining -= lc.bfc().fm.floatDistance(lc.bfc(), currentLine, maxAvail)
+							ctx.resetEnd()
+							continue
+						}
+					}
+					if !ctx.unbreakable || (ctx.unbreakable && !currentLine.containsContent) {
+						if iB.contentFunction != nil {
+							text.fn = iB.contentFunction
+						}
+						text.trimmedLeading = trimmedLeading
+						if text.fn != nil {
+							currentLine.containsDynamicFn = true
+						}
+						currentIB.addInlineChild(lc, text, true)
+						currentLine.containsContent = true
+						ctx.start = ctx.end
+						remaining -= text.width
+						if currentIB.startsHere {
+							mbp := currentIB.Style.MarginBorderPadding(maxAvail, Left)
+							pendingLeftMBP -= mbp
+							remaining -= mbp
+						}
+					} else {
+						ctx.resetEnd()
+					}
 				}
 				if ctx.needsNewLine {
 					if iB.style.IsTextJustify() {
 						currentLine.trimTrailingSpace()
 					}
-					box.saveLine(lc, currentLine, minimumLineHeight, maxAvail, &pendingFloats, &pendingInlineLayers, marker, contentStart,
+					box.saveLine(lc, currentLine, minimumLineHeight, maxAvail, &pendingFloats, &pendingInlineLayers, hasFirstLine, marker, contentStart,
 						box.isAlwaysBreak(lc, breakAtLine, lineOffset))
 					lineOffset++
 					marker = nil
 					contentStart = 0
+					if hasFirstLine && currentLine.isFirstLine() {
+						ctx.master = []rune(transformText(iB.text, iB.style))
+					}
 					if ctx.endsOnNL {
 						currentLine.endsOnNL = true
 					}
@@ -1394,7 +1418,7 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 			case cs.IsInlineBlock() || cs.IsInlineTable():
 				layoutInlineBlockContent(lc, box, child, initialY)
 				if child.width() > remaining && currentLine.containsContent {
-					box.saveLine(lc, currentLine, minimumLineHeight, maxAvail, &pendingFloats, &pendingInlineLayers, marker, contentStart,
+					box.saveLine(lc, currentLine, minimumLineHeight, maxAvail, &pendingFloats, &pendingInlineLayers, hasFirstLine, marker, contentStart,
 						box.isAlwaysBreak(lc, breakAtLine, lineOffset))
 					lineOffset++
 					marker = nil
@@ -1423,6 +1447,7 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 				if currentIB != nil && currentIB.startsHere {
 					pendingLeftMBP -= currentIB.Style.MarginBorderPadding(maxAvail, Left)
 				}
+				needFirstLetter = false
 				if child.width() == 0 {
 					zeroWidthInlineBlock = true
 				}
@@ -1431,13 +1456,56 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 	}
 	_ = previousIB
 	currentLine.trimTrailingSpace()
-	box.saveLine(lc, currentLine, minimumLineHeight, maxAvail, &pendingFloats, &pendingInlineLayers, marker, contentStart,
+	box.saveLine(lc, currentLine, minimumLineHeight, maxAvail, &pendingFloats, &pendingInlineLayers, hasFirstLine, marker, contentStart,
 		box.isAlwaysBreak(lc, breakAtLine, lineOffset))
 	if currentLine.isFirstLine() && currentLine.height == 0 && marker != nil {
 		lc.markerData = marker
 	}
 	box.contentWidth = maxAvail
 	box.height = currentLine.y + currentLine.height
+}
+
+// addFirstLetterBox lays out the :first-letter in a box of its own.
+func addFirstLetterBox(lc *LayoutContext, line, currentIB *Box, ctx *lbContext, maxAvail, remaining int) *Box {
+	previous := currentIB.Style
+	style := lc.firstLetters.deriveAll(previous)
+	currentIB.Style = style
+	b := newInlineLayoutBox(lc, nil, style, maxAvail, nil)
+	b.startsHere, b.endsHere = true, true
+	currentIB.addInlineChild(lc, b, true)
+	line.containsContent = true
+	ctx.master = transformFirstLetter(ctx.master, style)
+	breakFirstLetter(ctx, remaining, style)
+	t := &InlineText{masterText: ctx.master, width: ctx.width}
+	t.setSubstring(ctx.start, ctx.end)
+	b.addInlineChild(lc, t, true)
+	b.inlineWidth = t.width
+	ctx.start = ctx.end
+	lc.firstLetters.clear()
+	currentIB.Style = previous
+	return b
+}
+
+// transformFirstLetter is TextUtil.transformFirstLetterText.
+func transformFirstLetter(text []rune, st *Style) []rune {
+	tr, caps := st.Ident("text-transform"), st.Ident("font-variant") == "small-caps"
+	for i, r := range text {
+		if isFirstLetterSeparatorChar(r) {
+			continue
+		}
+		switch {
+		case tr == "lowercase":
+			r = unicode.ToLower(r)
+		case tr == "uppercase" || tr == "capitalize" || caps:
+			r = unicode.ToUpper(r)
+		}
+		if r != text[i] {
+			text = append([]rune(nil), text...)
+			text[i] = r
+		}
+		break
+	}
+	return text
 }
 
 func layoutText(style *Style, remaining int, ctx *lbContext) *InlineText {

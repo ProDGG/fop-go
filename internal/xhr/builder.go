@@ -96,6 +96,11 @@ func (d *Doc) style(e *xmldom.Node) *Style {
 	return s
 }
 
+// cascaded returns the declarations that apply to an element.
+func (d *Doc) cascaded(e *xmldom.Node) map[string]*Declared {
+	return cascadeEntries(d.matcher.matching(e, ""), "", ParseStyleAttr(nonCSSStyling(e)), ParseStyleAttr(elementStyling(e)))
+}
+
 // pseudoStyle returns the cascaded declarations for a pseudo element (nil if none).
 func (d *Doc) pseudoStyle(e *xmldom.Node, pe string) map[string]*Declared {
 	return d.matcher.Cascaded(e, pe, nil, nil)
@@ -550,6 +555,37 @@ func (s *InlineSrc) applyTextTransform() {
 	s.text = transformText(s.originalText, s.style)
 }
 
+// styleText restyles the inline content of a block: with the :first-line
+// style before the first line is laid out, and with its own after that.
+func (b *Box) styleText(lc *LayoutContext, style *Style) {
+	if b.childrenType != ContentInline {
+		return
+	}
+	styles := []*Style{style}
+	for _, c := range b.inlineContent {
+		s, ok := c.(*InlineSrc)
+		if !ok {
+			continue
+		}
+		if s.startsHere {
+			if s.elem == nil {
+				styles = append(styles, style.CreateAnonymousStyle("inline"))
+			} else {
+				decls := lc.doc.pseudoStyle(s.elem, s.pseudo)
+				if s.pseudo == "" {
+					decls = lc.doc.cascaded(s.elem)
+				}
+				styles = append(styles, styles[len(styles)-1].Derive(decls))
+			}
+		}
+		s.style = styles[len(styles)-1]
+		s.applyTextTransform()
+		if s.endsHere {
+			styles = styles[:len(styles)-1]
+		}
+	}
+}
+
 func (s *InlineSrc) truncateText() {
 	s.text = ""
 	s.originalText = ""
@@ -623,9 +659,14 @@ func (d *Doc) createChildren(lc *LayoutContext, blockParent *Box, parent *xmldom
 				if !info.containsBlockLevel && !isLayedOutInInlineContext(style) {
 					info.containsBlockLevel = true
 				}
-				blk := asChild
-				_ = blk
-				cb.ensureChildren(lc)
+				switch d := style.Ident("display"); d {
+				case "block", "list-item", "run-in", "table", "table-cell", "table-caption", "inline-block":
+					asChild.firstLineStyle = lc.doc.pseudoStyle(working, "first-line")
+					if d != "run-in" && d != "table" {
+						asChild.firstLetterStyle = lc.doc.pseudoStyle(working, "first-letter")
+					}
+				}
+				asChild.ensureChildren(lc)
 				child = asChild
 			}
 		case xmldom.TextNode:

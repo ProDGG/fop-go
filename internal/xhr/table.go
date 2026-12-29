@@ -194,7 +194,7 @@ func (t *Box) tableLayoutBox(lc *LayoutContext) {
 	}
 	t.tableLayout.layout(lc)
 	t.setCellWidthsTable(lc)
-	t.layout(lc, 0)
+	t.layoutTable(lc)
 }
 
 func (t *Box) tableCalcPageClearance(lc *LayoutContext) {
@@ -243,7 +243,9 @@ func (t *Box) setCellWidthsTable(lc *LayoutContext) {
 
 func (t *Box) tableLayoutChildren(lc *LayoutContext, contentStart int) {
 	t.ensureChildren(lc)
-	// -fs-table-paginate is not supported: header/footer repetition is skipped
+	if t.Style.IsPaginateTable() {
+		t.layoutRunningSections(lc)
+	}
 	t.layoutChildrenBlockOnly(lc, contentStart)
 }
 

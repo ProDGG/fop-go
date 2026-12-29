@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ProDGG/fop-go/internal/font"
 	"github.com/ProDGG/fop-go/internal/pdf"
 	"github.com/ProDGG/fop-go/xmldom"
 )
@@ -20,7 +21,11 @@ type Options struct {
 	// Fonts adds TrueType fonts: family name (empty = the font's own) -> data.
 	Fonts []FontData
 	// Info is stored in the PDF information dictionary.
-	Title, Author string
+	Title, Author, Subject, Keywords, Creator, Producer string
+	// NoCompress disables Flate compression of the PDF streams.
+	NoCompress bool
+	// Warn receives non-fatal problems such as images that cannot be loaded.
+	Warn func(string)
 	// Debug dumps the box tree to the given writer when set.
 	Dump *strings.Builder
 	// MaxPages stops layout with pdf.ErrPageLimit once the document needs
@@ -32,6 +37,7 @@ type Options struct {
 type FontData struct {
 	Family string
 	Data   []byte
+	Font   *font.Font // already parsed Data (optional)
 }
 
 // Render lays out an (X)HTML document and returns the PDF the way Flying
@@ -67,7 +73,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 	}
 	fe := NewFontEngine()
 	for _, f := range opts.Fonts {
-		if err := fe.AddFont(f.Family, f.Data); err != nil {
+		if err := fe.AddFont(f); err != nil {
 			return nil, err
 		}
 	}
@@ -78,11 +84,16 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 		}
 		b, err := opts.ResolveResource(href)
 		if err != nil {
+			if opts.Warn != nil {
+				opts.Warn(fmt.Sprintf("style sheet %q: %v", href, err))
+			}
 			return ""
 		}
 		return string(b)
 	})
-	d := NewDoc(ctx, m, root, NewImageCache(opts.ResolveResource))
+	images := NewImageCache(opts.ResolveResource)
+	images.Warn = opts.Warn
+	d := NewDoc(ctx, m, root, images)
 	lc := newLayoutContext(d)
 	lc.maxPages = opts.MaxPages
 
@@ -102,10 +113,16 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 		dumpBox(opts.Dump, rootBox, 0)
 	}
 	lc.rootLayer.layoutPages(lc)
+	calcLayerBounds(lc.rootLayer)
 
 	pdoc := pdf.NewDocument()
 	pdoc.ITextNumbers = true
-	pdoc.Info = pdf.Info{Title: opts.Title, Author: opts.Author, Producer: "fop-go (Flying Saucer compatible renderer)"}
+	pdoc.Compress = !opts.NoCompress
+	pdoc.Info = pdf.Info{Title: opts.Title, Author: opts.Author, Subject: opts.Subject, Keywords: opts.Keywords,
+		Creator: opts.Creator, Producer: opts.Producer}
+	if pdoc.Info.Producer == "" {
+		pdoc.Info.Producer = "fop-go (Flying Saucer compatible renderer)"
+	}
 	pn := &painter{d: d, lc: lc, pdoc: pdoc, dpp: float64(ctx.DotsPerPoint), fonts: map[*FontDesc]*pdf.Font{}, imgs: map[*Image]*pdf.Image{}, linkSeen: map[string]bool{}}
 	main := d.mainLayer
 	main.assignPagePaintingPositions()

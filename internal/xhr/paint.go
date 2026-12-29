@@ -165,7 +165,7 @@ func (h *rangeHelper) push(i int) {
 		r := h.ranges[h.idx]
 		h.stack = append(h.stack, r)
 		h.p.page.Save()
-		pe := r.box.paddingEdge(r.box.absX, r.box.absY)
+		pe := h.p.childrenClipEdge(r.box)
 		h.p.clipRect(pe)
 		h.p.clipStack = append(h.p.clipStack, h.p.clip)
 		h.p.clip = intersectRect(h.p.clip, pe)
@@ -184,17 +184,20 @@ func (h *rangeHelper) pop(i int) {
 }
 
 func (b *Box) needsClipOnPaint() bool {
-	return b.replaced == nil && b.Style != nil && b.Style.IsIdent("overflow", "hidden") && b.Style.IsOverflowApplies()
+	if b.replaced == nil && b.Style != nil && b.Style.IsIdent("overflow", "hidden") && b.Style.IsOverflowApplies() {
+		return true
+	}
+	return b.Kind == KCell && b.parent.limits != nil && b.parent.limits.multiplePages() && b.table().Style.IsPaginateTable()
 }
 
 // Painted is anything in the inline content list.
 type Painted interface{}
 
 func (p *painter) intersectsBlock(b *Box) bool {
-	return p.clip.Intersects(p.paintingClipEdge(b))
+	return p.clip.Intersects(b.paintingClipEdge())
 }
 
-func (p *painter) paintingClipEdge(b *Box) Rect {
+func (b *Box) paintingClipEdge() Rect {
 	switch b.Kind {
 	case KLine:
 		parent := b.parent
@@ -233,27 +236,21 @@ func (p *painter) collect(layer *Layer, container *Box, col *collected) {
 		}
 	}()
 	if container.Kind == KLine {
-		if p.clip.Intersects(p.paintingClipEdge(container)) {
+		if p.visible(container) {
 			col.lines = append(col.lines, container)
 			container.addAllChildrenOfLayer(&col.lines, layer)
 		}
 		return
 	}
-	if container.layer == nil || !container.isBlockish() {
-		if p.intersectsBlock(container) || container.Kind == KTable {
-			col.blocks = append(col.blocks, container)
+	visible := p.visible(container)
+	if visible && (container.layer == nil || !container.isBlockish()) {
+		col.blocks = append(col.blocks, container)
+		if container.Kind == KTable && container.limits != nil {
+			p.updateHeaderFooterPosition(container)
 		}
 	}
-	// prune subtrees that end above the visible area
-	if container.parent != nil && container.subtreeBottom() < p.clip.Y && container.Kind != KTable {
+	if !visible && container.boundsSet {
 		return
-	}
-	// prune subtrees that start below the visible area
-	if container.absY >= p.clip.Y+p.clip.H && container.parent != nil && container.Kind != KTable {
-		// children never start above their parent
-		if container.Kind != KSection && container.Kind != KRow {
-			return
-		}
 	}
 	if container.layer == nil || container == layer.master {
 		for _, c := range container.children {
@@ -271,7 +268,7 @@ func insertRange(l []boxRange, at int, r boxRange) []boxRange {
 
 func (p *painter) intersectsAny(master, container *Box) bool {
 	if container.Kind == KLine {
-		return p.clip.Intersects(p.paintingClipEdge(container))
+		return p.clip.Intersects(container.paintingClipEdge())
 	}
 	if container.layer == nil || !container.isBlockish() {
 		if p.intersectsBlock(container) {
@@ -334,7 +331,7 @@ func (p *painter) positionFixedLayer(layer *Layer) {
 	vp.height = r.H
 	fixed.containingBlk = vp
 	fixed.positionAbsolute(posBoth)
-	fixed.resetBottom()
+	fixed.calcPaintingBounds(false)
 }
 
 // paintLayer is Layer.paint.
@@ -494,8 +491,8 @@ func (p *painter) paintBackground(b *Box) {
 		p.paintCellBackgroundStack(b)
 		return
 	}
-	bounds := b.paintingBorderEdge()
-	p.paintBackground0(b.Style, bounds, bounds)
+	bounds, _ := p.limitedBorderEdge(b)
+	p.paintBackground0(b.Style, bounds, b.paintingBorderEdge())
 	if b.Kind == KInline || b.Kind == KBlock || b.Kind == KAnon {
 		p.processLink(b)
 	}
@@ -506,7 +503,10 @@ func (p *painter) cellPaintsBackgroundsAndBorders(b *Box) bool {
 }
 
 func (p *painter) paintCellBackgroundStack(cell *Box) {
-	bounds := cell.paintingBorderEdge()
+	bounds, ok := p.limitedBorderEdge(cell)
+	if !ok {
+		return
+	}
 	table := cell.table()
 	row := cell.parent
 	section := row.parent
@@ -514,9 +514,12 @@ func (p *painter) paintCellBackgroundStack(cell *Box) {
 	if col := table.colElement(cell.col); col != nil {
 		p.paintBackground0(col.style, bounds, bounds)
 	}
-	p.paintBackground0(section.Style, bounds, bounds)
-	p.paintBackground0(row.Style, bounds, bounds)
-	p.paintBackground0(cell.Style, bounds, bounds)
+	hs, vs := table.Style.BorderHSpacing(), table.Style.BorderVSpacing()
+	c := section.paintingBorderEdge()
+	p.paintBackground0(section.Style, bounds, Rect{c.X + hs, c.Y + vs, c.W - 2*hs, c.H - vs})
+	c = row.paintingBorderEdge()
+	p.paintBackground0(row.Style, bounds, Rect{c.X + hs, c.Y, c.W - 2*hs, c.H})
+	p.paintBackground0(cell.Style, bounds, cell.paintingBorderEdge())
 }
 
 // fillBackground is AbstractOutputDevice.paintBackground's colour fill: the
@@ -645,7 +648,10 @@ func (p *painter) paintBorder(b *Box) {
 			sides += sideRight
 		}
 	}
-	edge := b.paintingBorderEdge()
+	edge, ok := p.limitedBorderEdge(b)
+	if !ok {
+		return
+	}
 	p.paintBorders(edge, sides, b.getBorder(), true)
 }
 
@@ -796,8 +802,8 @@ func (p *painter) paintBorderSide(bounds Rect, border *BorderSet, side int, styl
 		p.page.StrokeRGB(float64(col.R)/255, float64(col.G)/255, float64(col.B)/255)
 		p.page.LineWidth(float64(2*thick) / p.dpp)
 		p.page.DashArray([]float64{on / p.dpp, off / p.dpp}, 0)
-		p.page.MoveTo(p.px((line[0][0]+line[3][0])/2), p.py((line[0][1]+line[3][1])/2))
-		p.page.LineTo(p.px((line[1][0]+line[2][0])/2), p.py((line[1][1]+line[2][1])/2))
+		p.page.MoveTo(p.px(line[0][0]), p.py(line[0][1]))
+		p.page.LineTo(p.px(line[1][0]), p.py(line[1][1]))
 		p.page.Stroke()
 		p.page.Restore()
 		p.fillSet = false
@@ -1221,63 +1227,4 @@ func intersectRect(a, b Rect) Rect {
 		y1 = y0
 	}
 	return Rect{x0, y0, x1 - x0, y1 - y0}
-}
-
-// subtreeBottom returns the lowest painted y (document coordinates) of the box
-// and everything below it in the box tree; nothing in the subtree can intersect
-// a clip that lies entirely below this value.
-func (b *Box) subtreeBottom() int {
-	if b.bottomSet {
-		return b.bottomMemo
-	}
-	var m int
-	switch b.Kind {
-	case KLine:
-		m = b.absY + b.paintingTop + b.paintingHeight
-		if m < b.absY+b.height {
-			m = b.absY + b.height
-		}
-		for _, c := range b.children {
-			m = max(m, c.inlineBottom())
-		}
-	default:
-		m = b.absY + b.height
-		for _, c := range b.children {
-			m = max(m, c.subtreeBottom())
-		}
-		if b.persistentBFC != nil {
-			b.persistentBFC.performOnFloats(func(f *Box) { m = max(m, f.subtreeBottom()) })
-		}
-	}
-	// generous slack for decorations, outlines and rounding
-	m += 400
-	b.bottomSet, b.bottomMemo = true, m
-	return m
-}
-
-func (b *Box) inlineBottom() int {
-	m := b.absY + b.height
-	if b.Kind == KInline {
-		for _, o := range b.inlineChildren {
-			if c, ok := o.(*Box); ok {
-				m = max(m, c.inlineBottom())
-			}
-		}
-	} else {
-		m = max(m, b.subtreeBottom())
-	}
-	return m
-}
-
-// resetBottom drops the cached subtree extent (used when a layer is moved at paint time).
-func (b *Box) resetBottom() {
-	b.bottomSet = false
-	for _, c := range b.children {
-		c.resetBottom()
-	}
-	for _, o := range b.inlineChildren {
-		if c, ok := o.(*Box); ok {
-			c.resetBottom()
-		}
-	}
 }

@@ -36,6 +36,13 @@ func (r Rect) Intersects(o Rect) bool {
 	return r.W > 0 && r.H > 0 && o.W > 0 && o.H > 0 &&
 		o.X < r.X+r.W && o.X+o.W > r.X && o.Y < r.Y+r.H && o.Y+o.H > r.Y
 }
+
+// union is java.awt.Rectangle.add.
+func (r Rect) union(o Rect) Rect {
+	x, y := min(r.X, o.X), min(r.Y, o.Y)
+	return Rect{x, y, max(r.X+r.W, o.X+o.W) - x, max(r.Y+r.H, o.Y+o.H) - y}
+}
+
 func (r Rect) Contains(x, y int) bool { return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H }
 
 // Styleable is something that has a style: *InlineSrc or *Box.
@@ -149,8 +156,8 @@ type Box struct {
 	fromCaptionedTbl bool
 	openInlineBoxes  []*InlineSrc // AnonymousBlockBox
 	fixedRect        *Rect        // viewport / margin box pseudo containing block extent
-	bottomSet        bool
-	bottomMemo       int
+	bounds           Rect
+	boundsSet        bool
 	isInitialCB      bool // viewport / page area pseudo containing block
 	marginAreaRoot   bool
 
@@ -168,6 +175,9 @@ type Box struct {
 	needCellWidthCalc bool
 	needCellRecalc    bool
 	footer, header    bool
+	limits            *contentLimits // paginated tables and their rows
+	originalY         int            // of a repeated header or footer
+	originalYSet      bool
 
 	// TableRowBox
 	baseline       int
@@ -186,6 +196,8 @@ type Box struct {
 	containsBlockLevel bool
 	floatDistances     *FloatDistances
 	floatDistFn        func() *FloatDistances
+	firstLineStyle     map[string]*Declared
+	firstLetterStyle   map[string]*Declared
 	textDecorations    []*TextDecoration
 	paintingTop        int
 	paintingHeight     int
@@ -524,6 +536,9 @@ func (b *Box) borderEdge(left, top int) Rect {
 }
 
 func (b *Box) paddingEdge(left, top int) Rect {
+	if r := b.fixedRect; r != nil {
+		return Rect{-r.X, -r.Y, r.W, r.H}
+	}
 	m := b.getMargin()
 	bd := b.getBorder()
 	return Rect{left + int(m.Left) + int(bd.Left), top + int(m.Top) + int(bd.Top),
@@ -532,11 +547,17 @@ func (b *Box) paddingEdge(left, top int) Rect {
 }
 
 func (b *Box) paddingWidth() int {
+	if b.fixedRect != nil {
+		return b.fixedRect.W
+	}
 	p := b.getPadding()
 	return int(p.Left) + b.getContentWidth() + int(p.Right)
 }
 
 func (b *Box) contentAreaEdge(left, top int) Rect {
+	if r := b.fixedRect; r != nil {
+		return Rect{-r.X, -r.Y, r.W, r.H}
+	}
 	if b.Kind == KInline {
 		bd := b.getBorder()
 		pad := b.getPadding()

@@ -108,6 +108,20 @@ type parser struct {
 	pos  int
 	ns   NSResolver
 	src  string
+
+	depth int
+}
+
+// maxDepth bounds the nesting of expressions: the parser and the evaluator are
+// recursive, and Go cannot recover from a stack overflow.
+const maxDepth = 1000
+
+// enter counts a nesting level; the returned error is set when there are too many.
+func (p *parser) enter() error {
+	if p.depth++; p.depth > maxDepth {
+		return fmt.Errorf("xpath: expression nested deeper than %d", maxDepth)
+	}
+	return nil
 }
 
 // Compile parses an XPath expression. ns resolves prefixes used in name tests.
@@ -173,6 +187,10 @@ func (p *parser) resolve(qname string, isElement bool) (uri, local string, err e
 }
 
 func (p *parser) parseOr() (expr, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	l, err := p.parseAnd()
 	if err != nil {
 		return nil, err
@@ -275,6 +293,10 @@ func (p *parser) parseMultiplicative() (expr, error) {
 func (p *parser) parseUnary() (expr, error) {
 	if p.peek().kind == tMinus {
 		p.next()
+		if err := p.enter(); err != nil {
+			return nil, err
+		}
+		defer func() { p.depth-- }()
 		e, err := p.parseUnary()
 		if err != nil {
 			return nil, err

@@ -15,6 +15,14 @@ func (b *Box) layoutBox(lc *LayoutContext) {
 		b.layoutInlineChildren(lc, 0, b.calcInitialBreakAtLine(lc), true)
 	case KTable:
 		b.tableLayoutBox(lc)
+	case KRow:
+		b.layoutRow(lc)
+	case KSection:
+		if running := (b.header || b.footer) && b.table().Style.IsPaginateTable(); running {
+			lc.noPageBreak++
+			defer func() { lc.noPageBreak-- }()
+		}
+		b.layout(lc, 0)
 	default:
 		b.layout(lc, 0)
 	}
@@ -584,6 +592,14 @@ func (b *Box) layoutChildren(lc *LayoutContext, contentStart int) {
 		return
 	}
 	b.ensureChildren(lc)
+	if b.firstLetterStyle != nil {
+		lc.firstLetters.add(b.firstLetterStyle)
+		defer func() { lc.firstLetters.removeLast() }()
+	}
+	if b.firstLineStyle != nil {
+		lc.firstLines.add(b.firstLineStyle)
+		defer func() { lc.firstLines.removeLast() }()
+	}
 	switch b.childrenType {
 	case ContentInline:
 		b.layoutInlineChildren(lc, contentStart, b.calcInitialBreakAtLine(lc), true)
@@ -1306,6 +1322,7 @@ func (b *Box) reset(lc *LayoutContext) {
 	b.dimensionsCalc = false
 	b.minMaxCalculated = false
 	b.childrenHeight = 0
+	b.limits = nil
 	if b.replaced != nil {
 		b.replaced = nil
 	}

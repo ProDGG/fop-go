@@ -65,7 +65,7 @@ func Render(root *Node, opts Options) (*pdf.Document, error) {
 	if opts.Fonts == nil {
 		opts.Fonts = font.NewManager()
 	}
-	if opts.Fonts.Warn == nil {
+	if opts.Fonts.Warn == nil && opts.Warn != nil {
 		opts.Fonts.Warn = opts.Warn
 	}
 	if opts.PxPerPt <= 0 {
@@ -117,7 +117,7 @@ func (e *Engine) renderOnce(root *Node) (doc *pdf.Document, err error) {
 		if r := recover(); r != nil {
 			pl, ok := r.(pageLimit)
 			if !ok {
-				panic(r)
+				panic(r) // reported as an internal error by the fop package
 			}
 			doc, err = nil, pl.err
 		}

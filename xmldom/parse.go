@@ -21,8 +21,14 @@ func Parse(r io.Reader) (*Node, error) {
 // ParseString parses an XML document held in a string.
 func ParseString(s string) (*Node, error) { return ParseBytes([]byte(s)) }
 
-// ParseBytes parses an XML document.
+// MaxDepth is the deepest element nesting ParseBytes accepts. Everything that
+// walks the tree is recursive, and Go cannot recover from a stack overflow.
+const MaxDepth = 10000
+
+// ParseBytes parses an XML document. Entities declared in the internal DTD
+// subset are expanded; external ones are never loaded.
 func ParseBytes(data []byte) (*Node, error) {
+	data = decodeUTF16(data)
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	d := xml.NewDecoder(bytes.NewReader(data))
 	d.Strict = true
@@ -30,6 +36,7 @@ func ParseBytes(data []byte) (*Node, error) {
 	d.CharsetReader = charsetReader
 	doc := NewDocument()
 	cur := doc
+	depth := 0
 	for {
 		tok, err := d.RawToken()
 		if err == io.EOF {
@@ -60,6 +67,9 @@ func ParseBytes(data []byte) (*Node, error) {
 					plain = append(plain, a)
 				}
 			}
+			if depth++; depth > MaxDepth {
+				return nil, fmt.Errorf("xml: line %d: elements nested deeper than %d", line, MaxDepth)
+			}
 			cur.AppendChild(el)
 			// resolve element namespace
 			if uri, ok := el.LookupNamespace(el.Prefix); ok {
@@ -85,6 +95,20 @@ func ParseBytes(data []byte) (*Node, error) {
 				return nil, fmt.Errorf("xml: line %d: unexpected end element </%s>", line, t.Name.Local)
 			}
 			cur = cur.Parent
+			depth--
+		case xml.Directive:
+			ents, err := doctypeEntities(string(t), data)
+			if err != nil {
+				return nil, fmt.Errorf("xml: line %d: %w", line, err)
+			}
+			if len(ents) > 0 {
+				for k, v := range xml.HTMLEntity {
+					if _, ok := ents[k]; !ok {
+						ents[k] = v
+					}
+				}
+				d.Entity = ents
+			}
 		case xml.CharData:
 			if cur == doc {
 				if len(bytes.TrimSpace(t)) != 0 {
@@ -119,7 +143,7 @@ func ParseBytes(data []byte) (*Node, error) {
 
 func charsetReader(label string, input io.Reader) (io.Reader, error) {
 	switch strings.ToLower(strings.ReplaceAll(label, "_", "-")) {
-	case "utf-8", "utf8", "us-ascii", "ascii":
+	case "utf-8", "utf8", "us-ascii", "ascii", "utf-16", "utf-16le", "utf-16be": // UTF-16 is already decoded
 		return input, nil
 	case "iso-8859-1", "latin1", "latin-1", "iso8859-1":
 		return mapReader(input, nil), nil

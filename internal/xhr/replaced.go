@@ -74,7 +74,7 @@ func (r *Replaced) baseline() int        { return 0 }
 type ImageCache struct {
 	cache   map[string]*Image
 	Resolve func(uri string) ([]byte, error)
-	doc     *pdf.Document
+	Warn    func(string) // receives the reason when an image cannot be used
 }
 
 func NewImageCache(resolve func(string) ([]byte, error)) *ImageCache {
@@ -88,20 +88,27 @@ func (c *ImageCache) get(uri string) *Image {
 		}
 		return im.clone()
 	}
-	im := c.load(uri)
+	im, err := c.load(uri)
 	c.cache[uri] = im
-	if im == nil {
+	if err != nil {
+		if c.Warn != nil {
+			name := uri
+			if len(name) > 60 {
+				name = name[:60] + "..."
+			}
+			c.Warn(fmt.Sprintf("image %q: %v", name, err))
+		}
 		return nil
 	}
 	return im.clone()
 }
 
-func (c *ImageCache) load(uri string) *Image {
+func (c *ImageCache) load(uri string) (*Image, error) {
 	var data []byte
 	if strings.HasPrefix(uri, "data:") {
 		i := strings.Index(uri, ",")
 		if i < 0 {
-			return nil
+			return nil, fmt.Errorf("malformed data URI")
 		}
 		meta, payload := uri[5:i], uri[i+1:]
 		if strings.HasSuffix(meta, ";base64") {
@@ -116,8 +123,11 @@ func (c *ImageCache) load(uri string) *Image {
 					return r
 				}, payload)
 				d, err = javaBase64(lenient)
-				if err != nil || !bytes.HasPrefix(bytes.TrimSpace(d), []byte("<")) {
-					return nil
+				if err != nil {
+					return nil, err
+				}
+				if !bytes.HasPrefix(bytes.TrimSpace(d), []byte("<")) {
+					return nil, fmt.Errorf("base64 data contains white space (Flying Saucer drops such images)")
 				}
 			}
 			data = d
@@ -131,18 +141,18 @@ func (c *ImageCache) load(uri string) *Image {
 	} else if c.Resolve != nil {
 		d, err := c.Resolve(uri)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		data = d
 	} else {
-		return nil
+		return nil, fmt.Errorf("no resource loader")
 	}
 	im, err := decodeImage(data)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	im.key = uri
-	return im
+	return im, nil
 }
 
 func decodeImage(data []byte) (*Image, error) {
@@ -182,12 +192,18 @@ func decodeImage(data []byte) (*Image, error) {
 		}
 		return &Image{pdfImg: im, pxW: cfg.Width, pxH: cfg.Height, w: cfg.Width * 20, h: cfg.Height * 20}, nil
 	case bytes.HasPrefix(data, []byte("\x89PNG")):
+		if err := pdf.CheckImageSize(data); err != nil {
+			return nil, err
+		}
 		img, err := png.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
 		return fromImage(img)
 	case bytes.HasPrefix(data, []byte("GIF8")):
+		if err := pdf.CheckImageSize(data); err != nil {
+			return nil, err
+		}
 		img, err := gif.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, err

@@ -23,6 +23,35 @@ type LayoutState struct {
 	extraTop    int
 	extraBottom int
 	noPageBreak int
+
+	firstLines, firstLetters *styleTracker
+}
+
+// styleTracker holds the :first-line or :first-letter declarations that apply
+// to the next line or letter.
+type styleTracker struct{ styles []map[string]*Declared }
+
+func (t *styleTracker) add(s map[string]*Declared) { t.styles = append(t.styles, s) }
+
+func (t *styleTracker) removeLast() {
+	if n := len(t.styles); n > 0 {
+		t.styles = t.styles[:n-1]
+	}
+}
+
+func (t *styleTracker) clear() { t.styles = nil }
+
+func (t *styleTracker) has() bool { return len(t.styles) > 0 }
+
+func (t *styleTracker) deriveAll(s *Style) *Style {
+	for _, d := range t.styles {
+		s = s.Derive(d)
+	}
+	return s
+}
+
+func (t *styleTracker) copyOf() *styleTracker {
+	return &styleTracker{styles: append([]map[string]*Declared(nil), t.styles...)}
 }
 
 // LayoutContext is Flying Saucer's LayoutContext.
@@ -42,6 +71,8 @@ type LayoutContext struct {
 	mayCheckKeepTogether bool
 	breakAtLine          *breakAtLineContext
 	maxPages             int // 0 = unlimited
+
+	firstLines, firstLetters *styleTracker
 }
 
 type breakAtLineContext struct {
@@ -50,7 +81,7 @@ type breakAtLineContext struct {
 }
 
 func newLayoutContext(d *Doc) *LayoutContext {
-	lc := &LayoutContext{doc: d, mayCheckKeepTogether: true}
+	lc := &LayoutContext{doc: d, mayCheckKeepTogether: true, firstLines: &styleTracker{}, firstLetters: &styleTracker{}}
 	d.lc = lc
 	return lc
 }
@@ -94,6 +125,7 @@ func (lc *LayoutContext) popLayer() {
 }
 
 func (lc *LayoutContext) reInit(keepLayers bool) {
+	lc.firstLines, lc.firstLetters = &styleTracker{}, &styleTracker{}
 	lc.markerData = nil
 	lc.bfcs = nil
 	if !keepLayers {
@@ -106,7 +138,8 @@ func (lc *LayoutContext) reInit(keepLayers bool) {
 
 func (lc *LayoutContext) captureLayoutState() *LayoutState {
 	return &LayoutState{markerData: lc.markerData, pageName: lc.pageName, bfcs: lc.bfcs,
-		extraTop: lc.extraTop, extraBottom: lc.extraBottom, noPageBreak: lc.noPageBreak}
+		extraTop: lc.extraTop, extraBottom: lc.extraBottom, noPageBreak: lc.noPageBreak,
+		firstLines: lc.firstLines, firstLetters: lc.firstLetters}
 }
 
 func (lc *LayoutContext) restoreLayoutState(s *LayoutState) {
@@ -116,15 +149,18 @@ func (lc *LayoutContext) restoreLayoutState(s *LayoutState) {
 	lc.extraTop = s.extraTop
 	lc.extraBottom = s.extraBottom
 	lc.noPageBreak = s.noPageBreak
+	lc.firstLines, lc.firstLetters = s.firstLines, s.firstLetters
 }
 
 func (lc *LayoutContext) copyStateForRelayout() *LayoutState {
-	return &LayoutState{markerData: lc.markerData, pageName: lc.pageName}
+	return &LayoutState{markerData: lc.markerData, pageName: lc.pageName,
+		firstLines: lc.firstLines.copyOf(), firstLetters: lc.firstLetters.copyOf()}
 }
 
 func (lc *LayoutContext) restoreStateForRelayout(s *LayoutState) {
 	lc.markerData = s.markerData
 	lc.pageName = s.pageName
+	lc.firstLines, lc.firstLetters = s.firstLines, s.firstLetters
 }
 
 // Layer is the root layer: it owns the page list and running elements.

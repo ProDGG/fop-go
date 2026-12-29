@@ -201,11 +201,7 @@ func parseSelector(s string) (*Selector, bool) {
 				i = k
 				switch name {
 				case "before", "after", "first-line", "first-letter":
-					if name == "before" || name == "after" {
-						sel.Pseudo = name
-					} else {
-						c.conds = append(c.conds, cond{kind: cNever})
-					}
+					sel.Pseudo = name
 					sel.Spec[2]++
 				case "first-child":
 					c.conds = append(c.conds, cond{kind: cFirstChild})

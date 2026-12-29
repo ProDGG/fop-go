@@ -75,9 +75,34 @@ func mul(a, b [6]float64) [6]float64 {
 	}
 }
 
+// BlankStrings replaces every string of a content stream by an empty one, so
+// that the bytes of the strings are not mistaken for operators.
+func BlankStrings(stream []byte) []byte {
+	out := make([]byte, 0, len(stream))
+	depth := 0
+	for i := 0; i < len(stream); i++ {
+		c := stream[i]
+		switch {
+		case depth > 0 && c == '\\':
+			i++
+		case c == '(':
+			if depth++; depth == 1 {
+				out = append(out, '(')
+			}
+		case c == ')' && depth > 0:
+			if depth--; depth == 0 {
+				out = append(out, ')')
+			}
+		case depth == 0:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // Run interprets one content stream.
 func Run(stream []byte) []Text {
-	toks := tokRe.FindAll(stream, -1)
+	toks := tokRe.FindAll(BlankStrings(stream), -1)
 	ctm := [6]float64{1, 0, 0, 1, 0, 0}
 	tm := ctm
 	var stack [][6]float64
