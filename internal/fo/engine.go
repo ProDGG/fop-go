@@ -139,16 +139,6 @@ func (e *Engine) lengthCtx(n *Node, pct float64) *LengthCtx {
 		}}
 }
 
-// length resolves a property of n as a length in points. ok is false when the
-// property is absent or not a length.
-func (e *Engine) length(n *Node, name string, pct float64) (float64, bool) {
-	v, ok := n.Own(name)
-	if !ok || v == "" {
-		return 0, false
-	}
-	return e.parseLength(n, v, pct)
-}
-
 func (e *Engine) parseLength(n *Node, v string, pct float64) (float64, bool) {
 	r, err := EvalLength(v, e.lengthCtx(n, pct))
 	if err != nil {
@@ -158,14 +148,6 @@ func (e *Engine) parseLength(n *Node, v string, pct float64) (float64, bool) {
 		return 0, false
 	}
 	return r, true
-}
-
-// lengthOr returns the length property or def.
-func (e *Engine) lengthOr(n *Node, name string, pct, def float64) float64 {
-	if v, ok := e.length(n, name, pct); ok {
-		return v
-	}
-	return def
 }
 
 func (e *Engine) styleFor(n *Node) *textStyle {

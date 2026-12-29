@@ -229,7 +229,7 @@ func BuildMatcher(doc *xmldom.Node, loadCSS func(href string) string) *Matcher {
 					}
 					css := strings.TrimSpace(elementText(c))
 					if css != "" {
-						m.AddSheet(ParseStylesheet(css, "print"), originAuthor)
+						m.addAuthorCSS(css, loadCSS, 0)
 					}
 				case "link":
 					rel := strings.ToLower(c.Attr("rel"))
@@ -248,7 +248,7 @@ func BuildMatcher(doc *xmldom.Node, loadCSS func(href string) string) *Matcher {
 						continue
 					}
 					if css := loadCSS(c.Attr("href")); css != "" {
-						m.AddSheet(ParseStylesheet(css, "print"), originAuthor)
+						m.addAuthorCSS(css, loadCSS, 0)
 					}
 				}
 			}
@@ -256,4 +256,18 @@ func BuildMatcher(doc *xmldom.Node, loadCSS func(href string) string) *Matcher {
 	}
 	m.Finish()
 	return m
+}
+
+// addAuthorCSS adds a style sheet after the ones it imports.
+func (m *Matcher) addAuthorCSS(css string, load func(href string) string, depth int) {
+	ss := ParseStylesheet(css, "print")
+	if load != nil && depth < 10 {
+		for _, href := range ss.Imports {
+			if c := load(href); c != "" {
+				m.addAuthorCSS(c, load, depth+1)
+			}
+		}
+	}
+	m.FontFaces = append(m.FontFaces, ss.FontFaces...)
+	m.AddSheet(ss, originAuthor)
 }

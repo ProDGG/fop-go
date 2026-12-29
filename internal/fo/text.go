@@ -100,11 +100,6 @@ func runsMpt(runs []textRun) int {
 	return w
 }
 
-// spaceWidth returns the advance of a space in the style's font.
-func (e *Engine) spaceWidth(style *textStyle) float64 {
-	return float64(e.spaceMpt(style)) / 1000
-}
-
 // spaceMpt is the width of a space in millipoints.
 func (e *Engine) spaceMpt(style *textStyle) int {
 	return charMpt(style.ft, style.ft.GlyphIndex(' '), mpt(style.size))

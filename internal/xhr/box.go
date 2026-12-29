@@ -89,7 +89,6 @@ type InlineText struct {
 	containedLF     bool
 	trimmedLeading  bool
 	trimmedTrailing bool
-	textNode        *xmldom.Node
 }
 
 func (t *InlineText) isEmpty() bool { return t.start == t.end && !t.containedLF }
@@ -195,17 +194,17 @@ type Box struct {
 	containsContent    bool
 	containsBlockLevel bool
 	floatDistances     *FloatDistances
-	floatDistFn        func() *FloatDistances
-	firstLineStyle     map[string]*Declared
-	firstLetterStyle   map[string]*Declared
-	textDecorations    []*TextDecoration
-	paintingTop        int
-	paintingHeight     int
-	nonFlowContent     []*Box
-	containsDynamicFn  bool
-	contentStart       int
-	justification      *JustificationInfo
-	lineBaseline       int
+
+	firstLineStyle    map[string]*Declared
+	firstLetterStyle  map[string]*Declared
+	textDecorations   []*TextDecoration
+	paintingTop       int
+	paintingHeight    int
+	nonFlowContent    []*Box
+	containsDynamicFn bool
+	contentStart      int
+	justification     *JustificationInfo
+	lineBaseline      int
 
 	// InlineLayoutBox
 	startsHere     bool
@@ -301,22 +300,6 @@ func (b *Box) addAllChildren(cs []*Box) {
 
 func (b *Box) removeAllChildren() { b.children = nil }
 
-func (b *Box) removeChildBox(target *Box) {
-	found := false
-	out := b.children[:0:0]
-	for _, c := range b.children {
-		if c == target {
-			found = true
-			continue
-		}
-		if found {
-			c.index--
-		}
-		out = append(out, c)
-	}
-	b.children = out
-}
-
 func (b *Box) previousSibling() *Box {
 	p := b.parent
 	if p == nil {
@@ -384,8 +367,6 @@ func (b *Box) isStyled() bool { return b.Style != nil }
 func (b *Box) isRoot() bool {
 	return b.Elem != nil && !b.anonymous && b.Elem.Parent != nil && b.Elem.Parent.Type == xmldom.DocumentNode
 }
-
-func (b *Box) isBody() bool { return b.parent != nil && b.parent.isRoot() }
 
 // ---- margins ---------------------------------------------------------------
 

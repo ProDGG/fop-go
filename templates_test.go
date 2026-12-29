@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -120,5 +121,50 @@ func TestTemplatesConcurrent(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+func TestTemplatesFontFaceAndWarnings(t *testing.T) {
+	serif, err := os.ReadFile("internal/font/data/LiberationSerif-Regular.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{
+		"fonts/f.ttf": {Data: serif},
+		"css/a.css":   {Data: []byte(`p { font-family: Mine }`)},
+		"r.xsl": {Data: []byte(`<!DOCTYPE xsl:stylesheet [<!ENTITY co "Договор&#160;№">]>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/">
+<html><head><style>@import "css/a.css"; @font-face { font-family: Mine; src: url(fonts/f.ttf) }</style></head>
+<body><p>&co; 1</p><h1 style="font-family: serif">Я</h1><img src="none.png"/></body></html></xsl:template></xsl:stylesheet>`)},
+	}
+	var warnings []string
+	o := opts()
+	o.Warn = func(s string) { warnings = append(warnings, s) }
+	o.Subject = "Test"
+	var buf bytes.Buffer
+	if err := NewTemplates(fsys, o).Render("r.xsl", strings.NewReader(`<r/>`), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "+LiberationSerif") {
+		t.Error("the @font-face font was not used")
+	}
+	if !strings.Contains(buf.String(), "/Subject") {
+		t.Error("no Subject")
+	}
+	all := strings.Join(warnings, "\n")
+	for _, want := range []string{"none.png", "no glyphs for them: Я"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no warning about %q in:\n%s", want, all)
+		}
+	}
+}
+
+func TestPanicBecomesError(t *testing.T) {
+	err := func() (err error) {
+		defer recoverError(&err)
+		panic("boom")
+	}()
+	if err == nil || !strings.Contains(err.Error(), "internal error: boom") {
+		t.Errorf("got %v", err)
 	}
 }

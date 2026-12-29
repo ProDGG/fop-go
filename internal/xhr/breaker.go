@@ -2,7 +2,6 @@ package xhr
 
 import (
 	"strings"
-	"unicode/utf8"
 )
 
 // Offsets are rune indices (Java uses UTF-16 units; identical for BMP text).
@@ -11,13 +10,13 @@ func utf16Units(s string) []rune { return []rune(s) }
 
 // urlAwareBreaks mirrors UrlAwareLineBreakIterator over the JDK boundaries.
 type urlAwareBreaker struct {
-	text    []rune
-	bounds  []int
-	bi      int // index into bounds of the delegate's next boundary
-	dcur    int // delegate.current()
-	rstart  int
-	rstop   int
-	done    bool
+	text   []rune
+	bounds []int
+	bi     int // index into bounds of the delegate's next boundary
+	dcur   int // delegate.current()
+	rstart int
+	rstop  int
+
 	started bool
 }
 
@@ -118,6 +117,3 @@ func (u *urlAwareBreaker) next() int {
 	u.rstop = max(u.rstop, u.rstart)
 	return u.rstart
 }
-
-// lastRuneIndex helps tests.
-func runeLen(s string) int { return utf8.RuneCountInString(s) }

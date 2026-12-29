@@ -45,8 +45,8 @@ type border struct {
 }
 
 type overlay struct {
-	item   vitem
-	dx, dy float64
+	item vitem
+	dy   float64
 }
 
 type markerDef struct {

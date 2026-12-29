@@ -265,10 +265,6 @@ func (s *Style) FloatProportional(name string, base float32) float32 {
 	return 0
 }
 
-func round32(f float32) float32 {
-	return float32(math.Floor(float64(f) + 0.5))
-}
-
 // calcLength is LengthValue.calcFloatProportionalValue.
 func (s *Style) calcLength(name string, v Value, base float32) float32 {
 	ctx := s.ctx

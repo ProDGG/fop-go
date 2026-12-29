@@ -38,3 +38,23 @@ jobs:
         run: mvn -B -q -f java-service/pom.xml package
       - name: smoke test
         run: java-service/smoke/smoke.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: compare random documents with Flying Saucer
+        run: go run ./tools/fsdiff -n 400 -seed ${{ github.run_number }}000 -time 5m -keep 3
+
+  references:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: testdata
+          path: testdata-refs
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: compare with the stored references
+        run: testdata-refs/check.sh .

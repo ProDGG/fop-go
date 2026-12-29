@@ -31,7 +31,6 @@ type renderCtx struct {
 	region  rect // containing region of the item being drawn (for absolute positioning)
 	markers []marker
 	links   *[]pendingLink
-	clips   int
 }
 
 type rect struct{ x, y, w, h float64 }

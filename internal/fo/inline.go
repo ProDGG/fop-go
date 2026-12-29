@@ -136,8 +136,8 @@ type inlineBuilder struct {
 	pending   bool // collapsed whitespace waiting to be emitted
 	pendStyle *textStyle
 	atStart   bool // no content yet on the current line/paragraph
-	lastGlue  bool
-	foTexts   [][]rune // raw text nodes of this block so far (FOText.prevFOTextThisBlock chain)
+
+	foTexts [][]rune // raw text nodes of this block so far (FOText.prevFOTextThisBlock chain)
 }
 
 func newInlineBuilder(lc *lctx) *inlineBuilder {

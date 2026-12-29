@@ -14,10 +14,6 @@ import (
 // alignment values used for element generation: "start", "end", "center",
 // "justify", or "" for "last line justified, the others not".
 
-func glueStretchShrink(a *atom) (st, sh int) {
-	return a.stretch, a.shrink
-}
-
 // spaceElements mirrors TextLayoutManager.getElementsForBreakingSpace.
 // atomIdx is the index of the space atom; wm its optimum width; stretch/shrink
 // are the adjustability of the space.
@@ -393,13 +389,6 @@ func (lc *lctx) assembleLine(els []kelem, atoms []atom, rc lineRec, ratio float6
 		}
 	}
 	return lc.buildLine(seq, po, x0, showHyphen, hyAtom, active)
-}
-
-func absInt(a int) int {
-	if a < 0 {
-		return -a
-	}
-	return a
 }
 
 var _ = math.Abs

@@ -438,7 +438,7 @@ func formatOne(n int, tok, gsep string, gsize int) string {
 		}
 		return r
 	}
-	width := len(tok)
+	var width int
 	s := strconv.Itoa(n)
 	if r := []rune(tok); len(r) > 0 && unicode.IsDigit(r[len(r)-1]) {
 		width = len(r)

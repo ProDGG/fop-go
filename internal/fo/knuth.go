@@ -137,10 +137,9 @@ type breaker struct {
 	lastDeactivated                       *kNode
 	lastRecovered                         *kNode
 	considerTooShort                      bool
-	partOverflowRecovery                  bool
-	alignment                             string
-	result                                *kNode
-	indentFirstPart                       bool
+
+	alignment string
+	result    *kNode
 }
 
 func newBreaker(width int, maxFlag int) *breaker {

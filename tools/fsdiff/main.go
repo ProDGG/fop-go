@@ -4,24 +4,24 @@
 // small example.
 //
 //	(cd java-service && mvn -B package)
-//	go run ./tools/fsdiff [-n 500] [-seed 1] [-out dir] [-keep 10] [file.html ...]
+//	go run ./tools/fsdiff [-n 500] [-seed 1] [-out dir] [-keep 10]
+//	go run ./tools/fsdiff [-save | -golden] file.html ...
 //
-// With file arguments only those files are compared. Needs java.
+// With file arguments only those files are compared. The reference of
+// name.html is taken from name.golden or name.ref.pdf when that exists,
+// otherwise java is needed. -save writes these PDFs, -golden the positions (the
+// tests of internal/xhr use them).
 package main
 
 import (
 	"bufio"
-	"bytes"
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,10 +43,12 @@ func main() {
 	jar := flag.String("jar", "java-service/target/report-service.jar", "report-service.jar")
 	limit := flag.Duration("time", 10*time.Minute, "stop after this long")
 	only := flag.String("only", "", "restrict the generator to these comma-separated features ("+strings.Join(featureNames(), ",")+")")
+	save := flag.Bool("save", false, "write the reference rendering of each file to name.ref.pdf")
+	golden := flag.Bool("golden", false, "write the positions in the reference rendering of each file to name.golden")
+	corpus := flag.String("corpus", "", "write the random documents and their references to this directory instead of comparing")
 	flag.Parse()
 	must(os.MkdirAll(*out, 0o755))
-	ref, err := startReference(*jar)
-	must(err)
+	ref := &reference{jar: *jar}
 	fonts, err := loadFonts()
 	must(err)
 	c := &comparer{ref: ref, fonts: fonts, dir: *out}
@@ -56,7 +58,22 @@ func main() {
 		for _, f := range flag.Args() {
 			src, err := os.ReadFile(f)
 			must(err)
+			base := strings.TrimSuffix(f, filepath.Ext(f))
+			c.stored = nil
+			if !*save && !*golden {
+				if b, err := os.ReadFile(base + ".golden"); err == nil {
+					c.stored = pdfscan.Parse(string(b))
+				} else if b, err := os.ReadFile(base + ".ref.pdf"); err == nil {
+					c.stored = pdfscan.Read(b)
+				}
+			}
 			d := c.diff(string(src))
+			if *save {
+				must(os.WriteFile(base+".ref.pdf", c.want, 0o644))
+			}
+			if *golden {
+				must(os.WriteFile(base+".golden", []byte(pdfscan.Format(pdfscan.Read(c.want))), 0o644))
+			}
 			if d == "" {
 				d = "same"
 			} else {
@@ -66,6 +83,21 @@ func main() {
 		}
 		if bad > 0 {
 			os.Exit(1)
+		}
+		return
+	}
+
+	if *corpus != "" {
+		must(os.MkdirAll(*corpus, 0o755))
+		for i := int64(0); i < int64(*n); i++ {
+			html := newGenerator(*seed+i, *only).document().String()
+			pdf, err := ref.render(html, *out)
+			if err != nil {
+				continue // refused by Flying Saucer
+			}
+			name := filepath.Join(*corpus, fmt.Sprintf("%05d", *seed+i))
+			must(os.WriteFile(name+".html", []byte(html), 0o644))
+			must(os.WriteFile(name+".golden", []byte(pdfscan.Format(pdfscan.Read(pdf))), 0o644))
 		}
 		return
 	}
@@ -115,31 +147,38 @@ func loadFonts() ([]xhr.FontData, error) {
 	return res, nil
 }
 
-// reference is a running reportsvc.Batch.
+// reference is reportsvc.Batch, started on first use.
 type reference struct {
+	jar string
 	in  io.Writer
 	out *bufio.Reader
 }
 
-func startReference(jar string) (*reference, error) {
+func (r *reference) start() error {
+	if r.in != nil {
+		return nil
+	}
+	jar := r.jar
 	if _, err := os.Stat(jar); err != nil {
-		return nil, fmt.Errorf("%w (build it with: cd java-service && mvn -B package)", err)
+		return fmt.Errorf("%w (build it with: cd java-service && mvn -B package)", err)
 	}
 	cmd := exec.Command("java", "-Djava.awt.headless=true",
 		"-Duser.language=en", "-Duser.country=GB", // the default paper size depends on the locale
 		"-cp", jar, "reportsvc.Batch", fontDir)
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &reference{in, bufio.NewReader(out)}, cmd.Start()
+	r.in, r.out = in, bufio.NewReader(out)
+	return cmd.Start()
 }
 
 func (r *reference) render(html, dir string) ([]byte, error) {
+	must(r.start())
 	src, dst := filepath.Join(dir, "case.html"), filepath.Join(dir, "case.ref.pdf")
 	if err := os.WriteFile(src, []byte(html), 0o644); err != nil {
 		return nil, err
@@ -159,14 +198,21 @@ type comparer struct {
 	ref   *reference
 	fonts []xhr.FontData
 	dir   string
+
+	stored []pdfscan.Content // reference to use instead of rendering one
+	want   []byte            // the last reference that was rendered
 }
 
 // diff describes the first difference between the two renderings ("" = same).
 // Documents the reference refuses are not compared.
 func (c *comparer) diff(html string) string {
-	want, err := c.ref.render(html, c.dir)
-	if err != nil {
-		return ""
+	want := c.stored
+	if want == nil {
+		pdf, err := c.ref.render(html, c.dir)
+		if err != nil {
+			return ""
+		}
+		c.want, want = pdf, pdfscan.Read(pdf)
 	}
 	doc, err := xmldom.ParseString(html)
 	if err != nil {
@@ -192,134 +238,7 @@ func (c *comparer) diff(html string) string {
 		return "go: hang"
 	}
 	_ = os.WriteFile(filepath.Join(c.dir, "case.pdf"), got, 0o644)
-	gs, ws := pageStreams(got), pageStreams(want)
-	sheet := mediaBox(want)
-	if len(gs) != len(ws) {
-		return fmt.Sprintf("%d pages, want %d", len(gs), len(ws))
-	}
-	for i := range gs {
-		if d := compareText(textsOn(sheet, gs[i]), textsOn(sheet, ws[i])); d != "" {
-			return fmt.Sprintf("page %d: %s", i+1, d)
-		}
-		if d := compareRects(rectsOn(sheet, gs[i]), rectsOn(sheet, ws[i])); d != "" {
-			return fmt.Sprintf("page %d: %s", i+1, d)
-		}
-	}
-	return ""
-}
-
-// pageStreams returns the content streams that are not fonts, images or CMaps.
-func pageStreams(pdf []byte) [][]byte {
-	return pdfscan.Streams(pdf)
-}
-
-var mediaBoxRe = regexp.MustCompile(`/MediaBox ?\[\S+ \S+ (\S+?) (\S+?)\]`)
-
-func mediaBox(pdf []byte) rect {
-	r := rect{0, 0, 1e9, 1e9}
-	if m := mediaBoxRe.FindSubmatch(pdf); m != nil {
-		r[2], _ = strconv.ParseFloat(string(m[1]), 64)
-		r[3], _ = strconv.ParseFloat(string(m[2]), 64)
-	}
-	return r
-}
-
-// textsOn and rectsOn leave out what is painted beside the sheet.
-func textsOn(sheet rect, stream []byte) []pdfscan.Text {
-	var res []pdfscan.Text
-	for _, t := range pdfscan.Run(stream) {
-		if t.X < sheet[2] && t.Y > sheet[1]-t.Size && t.Y < sheet[3]+t.Size {
-			res = append(res, t)
-		}
-	}
-	return res
-}
-
-func rectsOn(sheet rect, stream []byte) []rect {
-	var res []rect
-	for _, r := range rects(stream) {
-		if r[0] < sheet[2] && r[2] > sheet[0] && r[1] < sheet[3] && r[3] > sheet[1] {
-			res = append(res, r)
-		}
-	}
-	return res
-}
-
-const eps = 0.06
-
-func compareText(got, want []pdfscan.Text) string {
-	key := func(t []pdfscan.Text) {
-		sort.SliceStable(t, func(i, j int) bool {
-			if math.Abs(t[i].Y-t[j].Y) > eps {
-				return t[i].Y > t[j].Y
-			}
-			return t[i].X < t[j].X
-		})
-	}
-	key(got)
-	key(want)
-	for i := 0; i < len(got) && i < len(want); i++ {
-		g, w := got[i], want[i]
-		if math.Abs(g.X-w.X) > eps || math.Abs(g.Y-w.Y) > eps || math.Abs(g.Size-w.Size) > eps {
-			return fmt.Sprintf("text %d at (%.2f, %.2f) size %.2f, want (%.2f, %.2f) size %.2f", i, g.X, g.Y, g.Size, w.X, w.Y, w.Size)
-		}
-	}
-	if len(got) != len(want) {
-		return fmt.Sprintf("%d text operations, want %d", len(got), len(want))
-	}
-	return ""
-}
-
-type rect [4]float64
-
-var rectRe = regexp.MustCompile(`(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re|(-?[\d.]+) (-?[\d.]+) (?:m|l)\b|\b(f|S|W|n)\b\*?`)
-
-// rects returns the bounding box of every painted path, in painting order.
-func rects(stream []byte) []rect {
-	var res []rect
-	cur, open, clip := rect{}, false, false
-	add := func(x, y float64) {
-		if !open {
-			cur, open = rect{x, y, x, y}, true
-			return
-		}
-		cur[0], cur[1] = math.Min(cur[0], x), math.Min(cur[1], y)
-		cur[2], cur[3] = math.Max(cur[2], x), math.Max(cur[3], y)
-	}
-	num := func(b []byte) float64 { f, _ := strconv.ParseFloat(string(b), 64); return f }
-	for _, m := range rectRe.FindAllSubmatch(bytes.ReplaceAll(pdfscan.BlankStrings(stream), []byte("\n"), []byte(" ")), -1) {
-		switch {
-		case m[1] != nil:
-			x, y, w, h := num(m[1]), num(m[2]), num(m[3]), num(m[4])
-			add(x, y)
-			add(x+w, y+h)
-		case m[5] != nil:
-			add(num(m[5]), num(m[6]))
-		case m[7][0] == 'W':
-			clip = true
-		default:
-			line := m[7][0] == 'S'
-			if open && !clip && (line || cur[2]-cur[0] > 0.001 && cur[3]-cur[1] > 0.001) {
-				res = append(res, cur)
-			}
-			open, clip = false, false
-		}
-	}
-	return res
-}
-
-func compareRects(got, want []rect) string {
-	for i := 0; i < len(got) && i < len(want); i++ {
-		for k := range got[i] {
-			if math.Abs(got[i][k]-want[i][k]) > eps {
-				return fmt.Sprintf("shape %d %.2f, want %.2f", i, got[i], want[i])
-			}
-		}
-	}
-	if len(got) != len(want) {
-		return fmt.Sprintf("%d shapes, want %d", len(got), len(want))
-	}
-	return ""
+	return pdfscan.Diff(pdfscan.Read(got), want)
 }
 
 var kindRe = regexp.MustCompile(`[\d.-]+|\[.*?\]`)

@@ -747,8 +747,6 @@ func (a *absItem) render(r *renderCtx, _, _ float64) {
 	a.blk.render(r, x, y)
 }
 
-func (a *absItem) offsetLeft() float64 { return 0 }
-
 func (lc *lctx) layoutAbsolute(n *Node, fixed bool) vitem {
 	b := newBlock()
 	regW, regH := lc.refW, lc.refH
@@ -829,24 +827,6 @@ func (lc *lctx) layoutAbsolute(n *Node, fixed bool) vitem {
 		a.bottom, a.ry = true, *bottom
 	}
 	return a
-}
-
-func (lc *lctx) layoutTableAndCaption(n *Node) vitem {
-	b := newBlock()
-	cw := lc.contentW()
-	lc.boxProps(n, b, cw)
-	S, E := lc.indents(n, b)
-	lc2 := *lc
-	lc2.S, lc2.E = S, E
-	for _, c := range n.Children {
-		if c.Name == "table-caption" {
-			b.children = append(b.children, lc2.layoutBlock(c))
-		} else if c.Name == "table" {
-			b.children = append(b.children, lc2.layoutTable(c))
-		}
-	}
-	b.fillGaps()
-	return b
 }
 
 // ---------- images and leaders ----------

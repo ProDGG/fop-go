@@ -396,9 +396,8 @@ func (b *Box) recalcMargin() {
 		return
 	}
 	tm := b.Style.value("margin-top")
-	resetTop := len(tm.vals) > 0 && tm.vals[0].Kind == VLength || len(tm.vals) > 0 && tm.vals[0].Kind == VPercent
 	// LengthValue && !hasAbsoluteUnit  => percentage margins
-	resetTop = len(tm.vals) > 0 && tm.vals[0].Kind == VPercent
+	resetTop := len(tm.vals) > 0 && tm.vals[0].Kind == VPercent
 	bm := b.Style.value("margin-bottom")
 	resetBottom := len(bm.vals) > 0 && bm.vals[0].Kind == VPercent
 	if !resetTop && !resetBottom {

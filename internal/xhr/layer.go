@@ -169,15 +169,15 @@ type Layer struct {
 	stackingContext bool
 	children        []*Layer
 	end             *Box
-	fixedBackground bool
-	inline          bool
-	requiresLayout  bool
-	master          *Box
-	pages           []*PageBox
-	lastRequested   *PageBox
-	running         map[string][]*Box
-	floats          []*Box
-	pageSeqs        []*Box
+
+	inline         bool
+	requiresLayout bool
+	master         *Box
+	pages          []*PageBox
+	lastRequested  *PageBox
+	running        map[string][]*Box
+	floats         []*Box
+	pageSeqs       []*Box
 }
 
 func (l *Layer) addFloat(b *Box) {

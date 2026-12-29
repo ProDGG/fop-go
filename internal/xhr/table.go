@@ -1266,11 +1266,6 @@ func (a *autoTableLayout) reset() {
 	a.spanCells = nil
 }
 
-func (a *autoTableLayout) minColWidth() int64   { return 1 }
-func (m *marginTableLayout) minColWidth() int64 { return 0 }
-
-func (a *autoTableLayout) isMargin() bool { return false }
-
 func (a *autoTableLayout) fullRecalc(lc *LayoutContext, minCol int64) {
 	table := a.table
 	a.layoutStruct = make([]*atlLayout, table.numEffCols())

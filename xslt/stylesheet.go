@@ -178,10 +178,6 @@ func CompileBytes(data []byte, opts Options) (*Stylesheet, error) {
 	return Compile(doc, opts)
 }
 
-type cctx struct {
-	s *Stylesheet
-}
-
 func isXSL(n *xmldom.Node, local string) bool {
 	return n.Type == xmldom.ElementNode && n.URI == xmldom.XSLNS && n.Name == local
 }

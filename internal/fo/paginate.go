@@ -245,9 +245,7 @@ func (s *seqRun) makeQueue(flow *Node) []qEntry {
 		}
 		if !blank {
 			an := &Node{Name: "block", Props: map[string]string{}, Parent: flow}
-			for _, g := range group {
-				an.Children = append(an.Children, g)
-			}
+			an.Children = append(an.Children, group...)
 			q = append(q, qEntry{node: an})
 		}
 		group = nil

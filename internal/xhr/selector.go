@@ -312,8 +312,6 @@ func parseAttrCond(s string) (cond, bool) {
 	return cond{kind: cAttrExists, name: strings.ToLower(s)}, true
 }
 
-func (s *Selector) specValue() int { return s.Spec[0]<<16 | s.Spec[1]<<8 | s.Spec[2] }
-
 // ---------- matching ----------
 
 func elemAttr(n *xmldom.Node, name string) (string, bool) {

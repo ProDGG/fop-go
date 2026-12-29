@@ -130,7 +130,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
   `PATH_TO_FILE` подменяется на `.`, как и в обычном режиме. Ссылка выше корня `fs.FS` (`../…`) — ошибка.
 * Картинки (`<img src>`, `fo:external-graphic`) ищутся сначала относительно каталога шаблона, затем от корня
   `fs.FS`. `data:`-URI работают всегда; `http(s)` — только с `Options.AllowRemote`.
-* Шрифты в `fs.FS` не ищутся: подключайте их через `Options.Fonts`, хоть из того же `embed`:
+* Шрифты можно подключить из той же `fs.FS` через CSS (HTML-шаблоны):
+  `@font-face { font-family: "Мой шрифт"; src: url(fonts/my.ttf) }`, либо через `Options.Fonts`:
 
   ```go
   //go:embed fonts/arial.ttf fonts/arialbd.ttf
@@ -213,7 +214,8 @@ fop-go ... -font "Arial=/path/arial.ttf" -font "Arial=/path/arialbd.ttf,bold"   
 **Что реализовано:** CSS 2.1 (каскад UA < автор, `!important`, специфичность, `@page`, margin boxes,
 `position: running()`, `counter(page|pages)`), блочная и строчная вёрстка (порт `BlockBoxing`,
 `InlineBoxing`, `Breaker` с таблицами `BreakIterator` из JDK), float, таблицы (fixed/auto, collapsed
-borders), позиционирование (`relative/absolute/fixed`, `z-index`, слои как в `Layer`), `overflow:
+borders, повтор `thead`/`tfoot` на каждой странице через `-fs-table-paginate: paginate`), `:first-letter`,
+`:first-line`, `:nth-child()`, `@font-face`, `@import`, позиционирование (`relative/absolute/fixed`, `z-index`, слои как в `Layer`), `overflow:
 hidden`, постраничная разбивка, закладки (`h1..h6` из DOM, `<head><bookmarks>`), ссылки, PNG/JPEG/GIF,
 SVG, минимальный однострочный `display:flex` (шапка отчётов).
 
@@ -239,14 +241,18 @@ SVG, минимальный однострочный `display:flex` (шапка 
 `-maxpages N` (`Options.MaxPages`) прерывает вёрстку, если документу нужно больше N страниц —
 защита от «разбухания» (например, гигантский размер шрифта из данных); `-version` печатает версию.
 
+**Предупреждения.** Всё, что не попало в PDF, видно в `Options.Warn` (в CLI это stderr): картинка или стиль не
+загрузились, символов нет в шрифте. Частый случай: текст без `font-family` или с `serif`/`monospace` рисуется
+стандартными шрифтами PDF, в которых нет кириллицы, — Flying Saucer такие буквы молча теряет, и движок делает так же.
+Укажите `font-family: Arial` или свой шрифт.
+
 **Проверка:** тесты `internal/xhr` сравнивают позиции текста с выводом настоящего Flying Saucer на
 синтетических фикстурах (`internal/xhr/testdata`, эталоны получены на оригинальной реализации).
 `tools/xhrdev` рендерит HTML напрямую и может сохранить дамп дерева боксов
 (`xhrdev in.html out.pdf boxes.txt`) для сравнения с Java.
 
 **Известные отличия от эталонного PDF:** форма букв без настоящего Arial; блоки, версия шаблонов
-которых в проде отличается от присланной; пробельные строки в margin-боксах не рисуются; нет
-`-fs-table-paginate` (повтор `thead`), `border-radius`/`box-shadow` (во Flying Saucer 9.1.22 их тоже нет).
+которых в проде отличается от присланной; пробельные строки в margin-боксах не рисуются; `border-radius`/`box-shadow` не поддерживаются.
 
 ## Производительность
 
@@ -355,6 +361,25 @@ iText), разбор встроенных шрифтов один раз на п
 
 ## Сверка с Java-эталонами
 
+Быстрый способ, без Java: ветка [`testdata`](https://github.com/ProDGG/fop-go/tree/testdata) хранит готовые эталоны
+(490 случайных HTML-документов, целый синтетический отчёт, 19 файлов XSL-FO):
+
+```sh
+git clone -b testdata --single-branch https://github.com/ProDGG/fop-go fop-go-testdata
+fop-go-testdata/check.sh .
+```
+
+Поиск новых расхождений: `tools/fsdiff` генерирует случайные HTML/CSS-документы, рендерит их Go-движком и настоящим
+Flying Saucer, сравнивает координаты текстов и фигур и ужимает каждое расхождение до минимального примера:
+
+```sh
+(cd java-service && mvn -B package)
+go run ./tools/fsdiff -n 1000 -seed 1          # случайные документы
+go run ./tools/fsdiff my.html                  # свой документ
+```
+
+Ниже — как снять эталоны самостоятельно.
+
 Эталоны запускаются на Java, сравнение идёт на Go. Нужны `pdftotext` и `pdftoppm` (пакет `poppler-utils`;
 `apt install poppler-utils` / `brew install poppler`) и JDK 17+.
 
@@ -363,15 +388,14 @@ iText), разбор встроенных шрифтов один раз на п
 ```sh
 # 1. скачайте бинарный дистрибутив Apache FOP 2.x (xmlgraphics.apache.org/fop/download.html) и распакуйте
 export FOPLIBS=/путь/к/fop-2.x/fop/lib        # папка с jar-файлами; build/fop*.jar положите рядом
-export FOPCONF=/путь/к/fop.xconf              # необязательно: конфиг шрифтов FOP
+# FOPCONF=/путь/к/fop.xconf — свой конфиг шрифтов; без него FOP получит те же Liberation, что и fop-go
 # 2. из корня репозитория
 go run ./tools/fidelity                       # все testdata/fidelity/*.fo
 go run ./tools/fidelity my.fo                 # один файл
 ```
 
 Для каждого файла в `$OUT` (по умолчанию `/tmp/fidelity`) появятся `имя.pdf` (fop-go) и `имя.ref.pdf` (FOP),
-а в консоль — доля совпавших слов и строк. Чтобы сравнение имело смысл, у обоих должны быть одни и те же шрифты
-(базовые Helvetica/Times или тот же TTF через `fop.xconf` и `-font`).
+а в консоль — доля совпавших слов и строк. Шрифты у обеих сторон одинаковые автоматически.
 
 ### HTML-отчёты ↔ Flying Saucer + iText (`java-service`)
 
@@ -424,7 +448,7 @@ HTML на Go-стороне: если их результаты расходят
 | `internal/fo` | свойства FO, вёрстка, пагинация, рендер |
 | `internal/xhr` | HTML/CSS-движок, совместимый с Flying Saucer + iText 5 |
 | `internal/pdfscan` | разбор текстовых операций PDF (для сравнений и тестов) |
-| `tools/xhrdev`, `tools/pdfcmp`, `tools/fidelity`, `tools/genprops` | отладка, сравнение PDF, сверка с FOP, генератор свойств |
+| `tools/xhrdev`, `tools/pdfcmp`, `tools/fidelity`, `tools/fsdiff`, `tools/genprops` | отладка, сравнение PDF, сверка с FOP, сверка с Flying Saucer на случайных документах, генератор свойств |
 | `cmd/fop-go` | командная строка |
 | `java-service` | эталонный HTTP-сервис на Java (Flying Saucer 9.1.22 + iText 5.5.12): XML + XSLT → PDF, см. `java-service/README.md` |
 

@@ -43,10 +43,11 @@ type Matcher struct {
 
 	// index of entries by the subject's type name (indices ascend, so merging
 	// keeps the cascade order); entries without a type name are in anyTag
-	indexed bool
-	sib     siblings
-	byTag   map[string][]int
-	anyTag  []int
+	indexed   bool
+	FontFaces [][]Decl // @font-face blocks
+	sib       siblings
+	byTag     map[string][]int
+	anyTag    []int
 }
 
 func buildDecls(ds []Decl) []Declared {

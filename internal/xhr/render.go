@@ -91,6 +91,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 		}
 		return string(b)
 	})
+	fe.addFontFaces(m.FontFaces, opts.ResolveResource, opts.Warn)
 	images := NewImageCache(opts.ResolveResource)
 	images.Warn = opts.Warn
 	d := NewDoc(ctx, m, root, images)
@@ -131,6 +132,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 		pn.paintPage(pb, i, count)
 	}
 	pn.writeOutline()
+	fe.reportMissing(opts.Warn)
 	if opts.Dump != nil && len(main.pages) > 0 {
 		for i, a := range main.pages[0].areas {
 			if a != nil && a.table != nil {
@@ -310,23 +312,6 @@ func (p *painter) writeOutline() {
 		return res
 	}
 	p.pdoc.Outlines = build(root.children)
-}
-
-func elementTextDeep(e *xmldom.Node) string {
-	var sb strings.Builder
-	var walk func(n *xmldom.Node)
-	walk = func(n *xmldom.Node) {
-		for _, c := range n.Children {
-			switch c.Type {
-			case xmldom.TextNode:
-				sb.WriteString(c.Value)
-			case xmldom.ElementNode:
-				walk(c)
-			}
-		}
-	}
-	walk(e)
-	return strings.TrimSpace(strings.Join(strings.Fields(sb.String()), " "))
 }
 
 // layerPaintingHeight is Layer.getPaintingDimension: the master's extent grown

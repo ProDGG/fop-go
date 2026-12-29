@@ -70,6 +70,9 @@ type Stylesheet struct {
 	Rules []*Ruleset
 	Pages []*PageRule
 	Order int // origin order helper
+
+	Imports   []string // @import targets that apply
+	FontFaces [][]Decl // @font-face blocks
 }
 
 type cssLexer struct {
@@ -251,9 +254,21 @@ func (l *cssLexer) parseRules(ss *Stylesheet, media string, top bool) {
 			case "font-face":
 				l.skipWS()
 				if l.peek() == '{' {
-					l.skipBlock()
+					l.pos++
+					ss.FontFaces = append(ss.FontFaces, l.parseDecls())
 				}
-			default: // @import, @charset, unknown
+			case "import":
+				vals, _, ok := l.parseValue()
+				if ok && len(vals) > 0 && (vals[0].Kind == VURI || vals[0].Kind == VString) {
+					applies := len(vals) == 1
+					for _, v := range vals[1:] {
+						applies = applies || v.Kind == VIdent && mediaMatches(v.Str, media)
+					}
+					if applies && top && len(ss.Rules) == 0 {
+						ss.Imports = append(ss.Imports, vals[0].Str)
+					}
+				}
+			default: // @charset, unknown
 				for !l.eof() && l.peek() != ';' && l.peek() != '{' {
 					if l.peek() == '"' || l.peek() == '\'' {
 						l.readString()

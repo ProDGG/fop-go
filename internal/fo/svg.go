@@ -142,10 +142,6 @@ func (m mat) mul(n mat) mat {
 	}
 }
 
-func (m mat) apply(x, y float64) (float64, float64) {
-	return m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]
-}
-
 func parseTransform(s string) mat {
 	m := ident
 	for {

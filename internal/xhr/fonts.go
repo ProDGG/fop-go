@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/ProDGG/fop-go/internal/font"
 )
@@ -103,13 +105,18 @@ func (d *FontDesc) HasGlyph(r rune) bool {
 type FSFont struct {
 	Desc *FontDesc
 	Size float32
+	fe   *FontEngine // to report missing characters
 }
 
 // Width implements ITextTextRenderer.getWidth.
 func (f *FSFont) Width(s string) int {
 	sum := 0
 	for _, r := range s {
-		sum += f.Desc.charWidth(r)
+		w := f.Desc.charWidth(r)
+		if w == 0 && !f.Desc.HasGlyph(r) {
+			f.fe.noteMissing(f.Desc, r)
+		}
+		sum += w
 	}
 	result := float32(sum) * 0.001
 	result *= f.Size
@@ -220,6 +227,7 @@ func (fam *FontFamily) match(weight int, italicKind string) *FontDesc {
 
 // FontEngine resolves CSS font specifications like ITextFontResolver.
 type FontEngine struct {
+	missing  map[string]map[rune]bool // characters without a glyph, by font
 	mu       sync.Mutex
 	families map[string]*FontFamily
 	cache    map[string]*FontDesc
@@ -321,22 +329,90 @@ func (fe *FontEngine) AddFont(f FontData) error {
 			return fmt.Errorf("font %q: %w", family, err)
 		}
 	}
-	fe.mu.Lock()
-	defer fe.mu.Unlock()
 	if family == "" {
 		family = ft.Family
 	}
+	fe.addDesc(family, NewFontDesc(ft, ft.Weight, ft.Italic, nil))
+	return nil
+}
+
+func (fe *FontEngine) addDesc(family string, d *FontDesc) {
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
 	fam := fe.families[family]
 	if fam == nil || fam.userAdded == nil {
 		fam = &FontFamily{Name: family}
 		fam.userAdded = map[*FontDesc]bool{}
 		fe.families[family] = fam
 	}
-	d := NewFontDesc(ft, ft.Weight, ft.Italic, nil)
 	fam.add(d)
 	fam.userAdded[d] = true
 	fe.cache = map[string]*FontDesc{}
-	return nil
+}
+
+// addFontFaces loads the fonts of @font-face rules. As in Flying Saucer only
+// the first src counts; the font is always embedded with all its characters
+// (-fs-pdf-font-encoding: identity-h).
+func (fe *FontEngine) addFontFaces(faces [][]Decl, load func(string) ([]byte, error), warn func(string)) {
+	for _, decls := range faces {
+		var family, src string
+		weight, style := "", ""
+		for _, d := range decls {
+			if len(d.Vals) == 0 {
+				continue
+			}
+			v := d.Vals[0]
+			switch d.Name {
+			case "font-family":
+				var words []string
+				for _, w := range d.Vals {
+					if w.Kind == VIdent {
+						w.Str = w.Raw // keeps the case
+					}
+					words = append(words, w.Str)
+				}
+				family = strings.Join(words, " ")
+			case "src":
+				if v.Kind == VURI {
+					src = v.Str
+				}
+			case "font-weight":
+				if weight = v.Str; v.Kind == VNumber {
+					weight = strconv.Itoa(int(v.Num))
+				}
+			case "font-style":
+				style = v.Str
+			}
+		}
+		if src == "" || load == nil {
+			continue
+		}
+		err := func() error {
+			data, err := load(src)
+			if err != nil {
+				return err
+			}
+			ft, err := font.Parse(data)
+			if err != nil {
+				return err
+			}
+			w, it := ft.Weight, ft.Italic
+			if weight != "" {
+				w = weightToInt(weight)
+			}
+			if style != "" {
+				it = style == "italic" || style == "oblique"
+			}
+			if family == "" {
+				family = ft.Family
+			}
+			fe.addDesc(family, NewFontDesc(ft, w, it, nil))
+			return nil
+		}()
+		if err != nil && warn != nil {
+			warn(fmt.Sprintf("@font-face %q: %v", src, err))
+		}
+	}
 }
 
 func normalizeFamily(f string) string {
@@ -397,11 +473,50 @@ func (fe *FontEngine) Resolve(families []string, size float32, weight, style str
 	}
 	for _, f := range families {
 		if d := try(f); d != nil {
-			return &FSFont{Desc: d, Size: size}
+			return &FSFont{Desc: d, Size: size, fe: fe}
 		}
 	}
 	if d := try("Serif"); d != nil {
-		return &FSFont{Desc: d, Size: size}
+		return &FSFont{Desc: d, Size: size, fe: fe}
 	}
 	return nil
+}
+
+// noteMissing remembers a character that is left out because the font lacks it.
+func (fe *FontEngine) noteMissing(d *FontDesc, r rune) {
+	if fe == nil {
+		return
+	}
+	if unicode.IsSpace(r) || unicode.IsControl(r) {
+		return
+	}
+	name := d.Face.Family
+	if d.afmWidths != nil {
+		name = "standard (Latin only) counterpart of " + name
+	}
+	if fe.missing == nil {
+		fe.missing = map[string]map[rune]bool{}
+	}
+	if fe.missing[name] == nil {
+		fe.missing[name] = map[rune]bool{}
+	}
+	fe.missing[name][r] = true
+}
+
+func (fe *FontEngine) reportMissing(warn func(string)) {
+	if warn == nil {
+		return
+	}
+	for name, set := range fe.missing {
+		var rs []rune
+		for r := range set {
+			rs = append(rs, r)
+		}
+		sort.Slice(rs, func(i, j int) bool { return rs[i] < rs[j] })
+		more := ""
+		if len(rs) > 30 {
+			rs, more = rs[:30], "..."
+		}
+		warn(fmt.Sprintf("characters not drawn, the %s font has no glyphs for them: %s%s", name, string(rs), more))
+	}
 }
