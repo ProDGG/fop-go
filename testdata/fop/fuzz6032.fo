@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="a"><fo:region-body/></fo:simple-page-master><fo:simple-page-master master-name="b"><fo:region-body/></fo:simple-page-master><fo:page-sequence-master master-name="p"><fo:repeatable-page-master-alternatives><fo:conditional-page-master-reference master-reference="b"/></fo:repeatable-page-master-alternatives></fo:page-sequence-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:list-block><fo:list-item start-indent="14.0pt"><fo:list-item-label><fo:block/></fo:list-item-label><fo:list-item-body start-indent="body-start()"><fo:block>lazy fox тенге</fo:block></fo:list-item-body></fo:list-item></fo:list-block></fo:flow></fo:page-sequence>
+</fo:root>

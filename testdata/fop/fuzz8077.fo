@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="261pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="10pt"><fo:flow flow-name="xsl-region-body"><fo:list-block><fo:list-item><fo:list-item-label><fo:block/></fo:list-item-label><fo:list-item-body start-indent="body-start()"><fo:block><fo:table><fo:table-column column-width="25%"/><fo:table-body><fo:table-row><fo:table-cell><fo:block><fo:inline letter-spacing="1pt">a abcdefghijklmnopqrst от x</fo:inline></fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:block></fo:list-item-body></fo:list-item></fo:list-block></fo:flow></fo:page-sequence>
+</fo:root>

@@ -274,19 +274,23 @@ func (g *flowGen) load(lc *lctx) bool {
 	return g.cur != nil
 }
 
-// next returns the elements up to the next forced break or change of span.
-func (g *flowGen) next(lc *lctx, first []*elem) (els []*elem, spanChange bool) {
-	els = first
+// next returns the elements up to the next forced break or change of span. The
+// elements kept from an earlier layout come first; they are complete, nothing is
+// added between them and the others.
+func (g *flowGen) next(lc *lctx, kept []*elem) (els []*elem, spanChange bool) {
 	if g.cur != nil {
 		g.refit(lc)
+	} else if len(kept) > 0 {
+		return kept, false // nothing could be laid out again after them
 	}
+	done := func() []*elem { return append(kept, resolveElements(els)...) }
 	for {
 		if g.cur == nil && g.i < len(g.items) && spansAll(g.items[g.i]) != g.span {
 			g.want = !g.span
-			return resolveElements(els), true
+			return done(), true
 		}
 		if !g.load(lc) {
-			return resolveElements(els), false
+			return done(), false
 		}
 		cc := &kctx{}
 		ce := g.root.wrap(g.cur.next(cc), false)
@@ -301,7 +305,7 @@ func (g *flowGen) next(lc *lctx, first []*elem) (els []*elem, spanChange bool) {
 		g.ctx.addNext(cc.kNext)
 		els = append(els, ce...)
 		if endsWithForced(els) {
-			return resolveElements(els), false
+			return done(), false
 		}
 	}
 }
@@ -318,8 +322,7 @@ type pageBreaker struct {
 	handled   bool // the break before the next part has been dealt with
 	balance   bool
 	spanAll   bool
-	sepH      int
-	sep       []fkid
+	sepH      int // of the separator the page breaking counts with
 	rendered  int
 	fnm       map[*Node]*footnoteBody
 	redone    bool // the last page has been laid out again
@@ -420,10 +423,11 @@ func (b *pageBreaker) sequence(startOn int, first []*elem) (seq *blockSeq, next 
 	}
 	for _, e := range els {
 		if len(e.fns) > 0 && e.fnLists == nil {
+			c := kctx{kNext: b.flow.ctx.kNext, kPrev: b.flow.ctx.kPrev}
 			for _, f := range e.fns {
-				e.fnLists = append(e.fnLists, f.elements())
+				e.fnLists = append(e.fnLists, f.elements(&c))
 			}
-			b.separator()
+			_, b.sepH = b.separator() // may be another one than on the page in the end
 		}
 	}
 	var brk *pos
@@ -452,15 +456,15 @@ func holdsAbsolute(p *pos) bool {
 	return false
 }
 
-// separator lays out the static content above the footnotes.
-func (b *pageBreaker) separator() {
+// separator lays out the static content above the footnotes of the current page.
+func (b *pageBreaker) separator() ([]fkid, int) {
 	sc := b.s.statics["xsl-footnote-separator"]
 	if sc == nil {
-		return
+		return nil, 0
 	}
 	lc := b.lc()
 	lc.refW, lc.fnW = lc.fnW, 0
-	b.sep, b.sepH = stack(lc.plainBlock(sc).contain(0, true).areas(), 0)
+	return stack(lc.plainBlock(sc).contain(0, true).areas(), 0)
 }
 
 func (b *pageBreaker) algorithm(seq *blockSeq) *pageBreaking {
@@ -707,7 +711,7 @@ func (b *pageBreaker) addNotes(alg *pageBreaking, pb partBreak, as []area) {
 		add(l, 0, len(l)-1)
 	}
 	if len(p.notes) > 0 {
-		p.sep, p.sepH = b.sep, b.sepH
+		p.sep, p.sepH = b.separator()
 	}
 }
 

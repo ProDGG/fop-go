@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" margin="17pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="10pt"><fo:flow flow-name="xsl-region-body" text-align="center"><fo:table width="150pt" border-collapse="separate" border-spacing="4pt"><fo:table-body><fo:table-row><fo:table-cell border="2pt solid silver" padding="5.0pt"><fo:block>234,56<fo:inline letter-spacing="1pt">jumps abcdefghijklmnopqrst fox dog</fo:inline></fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:flow></fo:page-sequence>
+</fo:root>

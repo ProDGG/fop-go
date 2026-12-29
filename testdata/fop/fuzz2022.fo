@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block-container overflow="hidden"><fo:block border-start-style="dashed">г. lazy № dolor lorem (скобки) г. 234,56 dolor 01.02.2024 sit dolor 123/45-А brown № 01.02.2024 от ipsum поставки</fo:block></fo:block-container></fo:flow></fo:page-sequence>
+</fo:root>

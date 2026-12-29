@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block border="3pt double #0a0">(скобки)</fo:block></fo:flow></fo:page-sequence>
+</fo:root>

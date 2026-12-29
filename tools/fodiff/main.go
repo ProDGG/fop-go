@@ -3,10 +3,12 @@
 // and every painted shape, and shrinks each mismatch to a small example.
 //
 //	FOPLIBS=/path/to/fop/lib go run ./tools/fodiff [-n 500] [-seed 1] [-out dir] [-keep 10]
-//	FOPLIBS=/path/to/fop/lib go run ./tools/fodiff [-save] file.fo ...
+//	FOPLIBS=/path/to/fop/lib go run ./tools/fodiff [-save] [-golden] file.fo ...
 //
 // With file arguments only those files are compared; name.ref.pdf is used
-// instead of FOP when it exists, -save writes it. Needs java and poppler-utils.
+// instead of FOP when it exists, -save writes it. -golden writes the positions of
+// everything in the documents that come out the same to name.golden, for
+// TestApacheFOPCases. Needs java and poppler-utils.
 package main
 
 import (
@@ -41,6 +43,7 @@ func main() {
 	noShrink := flag.Bool("noshrink", false, "do not simplify mismatches, only list them")
 	shapes := flag.Bool("shapes", true, "compare borders, backgrounds and images too")
 	save := flag.Bool("save", false, "write the reference rendering of each file to name.ref.pdf")
+	golden := flag.Bool("golden", false, "write the positions in each file that is the same to name.golden")
 	only := flag.String("only", "", "restrict the generator to these comma-separated features ("+strings.Join(featureNames(), ",")+")")
 	flag.Parse()
 	must(os.MkdirAll(*out, 0o755))
@@ -63,8 +66,16 @@ func main() {
 				must(err)
 				must(os.WriteFile(base+".ref.pdf", b, 0o644))
 			}
-			if d == "" {
+			if c.refused {
+				d = "refused by FOP"
+				bad++
+			} else if d == "" {
 				d = "same"
+				if *golden {
+					b, err := os.ReadFile(filepath.Join(*out, "case.pdf"))
+					must(err)
+					must(os.WriteFile(base+".golden", []byte(pdfscan.Format(pdfscan.Read(b))), 0o644))
+				}
 			} else {
 				bad++
 			}

@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="256pt"><fo:region-body column-count="3"/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:table table-layout="fixed" width="100%"><fo:table-column column-width="40pt"/><fo:table-column column-width="25%"/><fo:table-column column-width="25%"/><fo:table-header><fo:table-row><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><fo:block>"кавычки" dolor г.</fo:block></fo:table-cell></fo:table-row></fo:table-header><fo:table-body><fo:table-row><fo:table-cell><fo:block/></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:flow></fo:page-sequence>
+</fo:root>

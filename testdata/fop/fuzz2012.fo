@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block><fo:block line-height="120%" wrap-option="no-wrap"><fo:block font-size="1.5em">brown a ipsum ipsum a dog Договор lazy co-operation sit 234,56 от ipsum brown</fo:block></fo:block></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

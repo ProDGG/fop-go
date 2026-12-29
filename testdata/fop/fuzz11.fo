@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="233pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block text-indent="1em">dog от abcdefghijklmnopqrst quick sit сумма over (скобки) г. 01.02.2024 поставки sit "кавычки" brown 01.02.2024 dolor № (скобки) sit dog co-operation 123/45-А<fo:footnote><fo:inline/><fo:footnote-body><fo:block>1) </fo:block></fo:footnote-body></fo:footnote></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

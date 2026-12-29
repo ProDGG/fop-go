@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="a"><fo:region-body/></fo:simple-page-master><fo:simple-page-master master-name="b" page-width="374pt" margin="15pt"><fo:region-body/></fo:simple-page-master><fo:page-sequence-master master-name="p"><fo:repeatable-page-master-alternatives><fo:conditional-page-master-reference master-reference="a" odd-or-even="odd"/><fo:conditional-page-master-reference master-reference="b"/></fo:repeatable-page-master-alternatives></fo:page-sequence-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="8pt"><fo:flow flow-name="xsl-region-body"><fo:block break-before="column">поставки 01.02.2024 quick a amet (скобки) very-long-hyphenated-word "кавычки" от the Договор поставки sit Договор 01.02.2024</fo:block></fo:flow></fo:page-sequence>
+</fo:root>

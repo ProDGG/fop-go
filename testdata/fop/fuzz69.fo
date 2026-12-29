@@ -1,0 +1,5 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="a"><fo:region-body/></fo:simple-page-master><fo:simple-page-master master-name="b" page-width="254pt"><fo:region-body/></fo:simple-page-master><fo:page-sequence-master master-name="p"><fo:repeatable-page-master-alternatives><fo:conditional-page-master-reference master-reference="a" page-position="last"/><fo:conditional-page-master-reference master-reference="b"/></fo:repeatable-page-master-alternatives></fo:page-sequence-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block>сумма a sit тенге 234,56 fox dolor very-long-hyphenated-word поставки поставки a lorem 01.02.2024</fo:block></fo:flow></fo:page-sequence>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="8pt"><fo:flow flow-name="xsl-region-body"><fo:block>от over № 123/45-А dolor сумма № 1 dog amet тенге abcdefghijklmnopqrst поставки 01.02.2024 over поставки co-operation "кавычки" sit</fo:block></fo:flow></fo:page-sequence>
+</fo:root>

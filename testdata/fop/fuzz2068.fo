@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-height="184pt" margin="16pt"><fo:region-body column-count="3"/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block keep-together="3">(скобки) поставки поставки the поставки amet sit the 01.02.2024 № "кавычки" 123/45-А тенге (скобки) very-long-hyphenated-word amet сумма "кавычки" (скобки) № "кавычки" dog amet abcdefghijklmnopqrst № сумма г. sit от 1 co-operation x сумма jumps 234,56 over г. amet over № dog dog lazy sit</fo:block></fo:flow></fo:page-sequence>
+</fo:root>

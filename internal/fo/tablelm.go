@@ -255,7 +255,7 @@ func (t *table) elements(c *kctx) []*elem {
 		} else {
 			if len(fns) > 0 {
 				for _, f := range fns {
-					t.headFn = append(t.headFn, f.elements())
+					t.headFn = append(t.headFn, f.elements(&kctx{}))
 				}
 				headFnH = notesHeight(t.headFn)
 				out = append(out, &elem{kind: eBox, w: -headFnH, fns: fns, pos: &pos{lm: b}, aux: true})
@@ -271,7 +271,7 @@ func (t *table) elements(c *kctx) []*elem {
 		foot = &elem{kind: eBox, w: t.footNet, fns: fns, pos: &pos{lm: b, hf: &tableHF{false, t.footEls}}}
 		if !t.omitFooter && len(fns) > 0 {
 			for _, f := range fns {
-				t.footFn = append(t.footFn, f.elements())
+				t.footFn = append(t.footFn, f.elements(&kctx{}))
 			}
 			t.footNet += notesHeight(t.footFn)
 		}

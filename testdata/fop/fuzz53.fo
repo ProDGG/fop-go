@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body" text-align="end"><fo:block><fo:external-graphic src="url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAXElEQVR4nBXMQRUAIRRCUWpYgxrWoIY1qPFrvBo2mZEl94AklrDYIuKIihGIKySzjM02McfUjMFc/xxWcNgh4YSGCYSbn8sqLruknNIyhXL7M6z3xH4DzusZXi58flNQknUkoXgAAAAASUVORK5CYII=)" width="36pt"/></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

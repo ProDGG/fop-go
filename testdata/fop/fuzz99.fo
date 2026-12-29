@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="229pt" margin="17pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="8pt"><fo:flow flow-name="xsl-region-body"><fo:table border-collapse="separate" border-spacing="5pt"><fo:table-body><fo:table-row><fo:table-cell><fo:block><fo:inline letter-spacing="1pt">very-long-hyphenated-word</fo:inline></fo:block></fo:table-cell></fo:table-row><fo:table-row><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><fo:block/></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:flow></fo:page-sequence>
+</fo:root>

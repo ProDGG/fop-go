@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="293pt" margin="17pt"><fo:region-body column-count="3"/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block start-indent="12.9pt">a ipsum sit quick г. Договор x lorem dog поставки well-known01.02.2024 amet well-known "кавычки" very-long-hyphenated-word от 234,56 x тенге (скобки) № a the<fo:table><fo:table-column column-width="25%"/><fo:table-column/><fo:table-body><fo:table-row><fo:table-cell border="2pt solid blue"><fo:block text-align="end">brown brown</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

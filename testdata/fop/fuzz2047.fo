@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="375pt" margin="19pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="8pt"><fo:flow flow-name="xsl-region-body" text-align="justify"><fo:block/><fo:block>abcdefghijklmnopqrst lazy abcdefghijklmnopqrst "кавычки" 1 fox г. от amet fox "кавычки" x dolor сумма well-known 01.02.2024 1 sit <fo:inline letter-spacing="1pt">lorem 01.02.2024 amet</fo:inline>sit a ipsum г. dog 123/45-А dolor (скобки) dog lorem over 1</fo:block></fo:flow></fo:page-sequence>
+</fo:root>

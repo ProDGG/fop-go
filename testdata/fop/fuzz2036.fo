@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:table border-collapse="separate"><fo:table-column/><fo:table-column/><fo:table-column/><fo:table-column/><fo:table-body><fo:table-row background-color="blue"><fo:table-cell border="1pt solid silver" padding="6pt"><fo:block/></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:flow></fo:page-sequence>
+</fo:root>

@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block>fox</fo:block><fo:block font-size="smaller" wrap-option="no-wrap">lazy lorem very-long-hyphenated-word quick от quick well-known a very-long-hyphenated-word поставки "кавычки"</fo:block><fo:block line-height="120%"><fo:block font-size="1.5em" wrap-option="no-wrap">123/45-А</fo:block></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

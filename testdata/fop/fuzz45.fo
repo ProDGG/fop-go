@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="287pt" page-height="129pt"><fo:region-body margin-bottom="20pt"/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans"><fo:flow flow-name="xsl-region-body"><fo:block margin="20pt"><fo:list-block><fo:list-item><fo:list-item-label><fo:block/></fo:list-item-label><fo:list-item-body start-indent="body-start()"><fo:table width="100%"><fo:table-column/><fo:table-column/><fo:table-column/><fo:table-body><fo:table-row><fo:table-cell number-columns-spanned="2"><fo:block>very-long-hyphenated-word over x jumps (скобки) г. lorem</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:list-item-body></fo:list-item></fo:list-block></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

@@ -8,8 +8,9 @@ type footnoteBody struct {
 }
 
 // elements lays the body out over the full width of the region (all columns)
-// and returns its element list.
-func (f *footnoteBody) elements() []*elem {
+// and returns its element list. The context is that of the content the footnote is
+// cited in; the keep conditions pending there apply to the footnote, too.
+func (f *footnoteBody) elements(c *kctx) []*elem {
 	if f.els != nil {
 		return f.els
 	}
@@ -17,7 +18,7 @@ func (f *footnoteBody) elements() []*elem {
 	b := lc.plainBlock(f.node)
 	var els []*elem
 	for !b.fin {
-		els = append(els, b.next(&kctx{})...)
+		els = append(els, b.next(c)...)
 	}
 	f.els = resolveElements(els)
 	return f.els

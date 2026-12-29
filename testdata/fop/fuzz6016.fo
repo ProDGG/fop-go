@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="317pt" margin="16pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="8pt"><fo:flow flow-name="xsl-region-body" text-align="end"><fo:block wrap-option="no-wrap"><fo:block>Договор г. a г. г. dog поставки 01.02.2024 "кавычки" fox 123/45-А тенге the well-known well-known a от 234,56 lorem very-long-hyphenated-word fox very-long-hyphenated-word well-known co-operation the brown sit lazy сумма 123/45-А г. x jumps amet тенге the quick co-operation Договор поставки 234,56 01.02.2024 ipsum ipsum the тенге fox jumps the dolor brown 01.02.2024 quick dolor jumps lorem сумма a поставки г. 123/45-А over brown Договор brown sit the (скобки) brown</fo:block></fo:block></fo:flow></fo:page-sequence>
+</fo:root>

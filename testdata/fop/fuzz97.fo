@@ -1,0 +1,4 @@
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="224pt" margin="22pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p" font-family="Liberation Sans" font-size="8pt"><fo:flow flow-name="xsl-region-body"><fo:block white-space-collapse="false">1 jumps от sit № dog lazy over 123/45-А lorem lazy 234,56 well-known a very-long-hyphenated-word Договор</fo:block></fo:flow></fo:page-sequence>
+</fo:root>
