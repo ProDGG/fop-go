@@ -439,6 +439,11 @@ func (f *frag) render(r *renderCtx, ox, y float64) {
 		r.addMarkers(b.markers)
 	}
 	cx, cy := x+f.b[3].w+f.p[3], y+f.b[0].w+f.p[0]
+	if b.kind == lkContainer {
+		// FOP places the content of a container below its border and padding
+		// even on a page where these are left out
+		cy = y + b.b[0].w + b.p[0]
+	}
 	if b.noInset {
 		// the content origin is the given position; border and padding extend outwards
 		cx, cy = x, y

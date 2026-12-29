@@ -27,7 +27,7 @@ type lctx struct {
 	fnm                      map[*Node]*footnoteBody // footnotes already met
 }
 
-func (lc *lctx) contentW() float64 { return lc.refW - lc.S - lc.E }
+func (lc *lctx) contentW() float64 { return max(lc.refW-lc.S-lc.E, 0) }
 
 // pctBase is the width percentages of block-level children refer to.
 func (lc *lctx) pctBase() float64 {
@@ -227,7 +227,6 @@ func (lc *lctx) indents(n *Node, b *block) (S, E float64) {
 	b.width = lc.refW - S - E + b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
 	if lc.refW-S-E < 0 {
 		lc.e.warn("<fo:%s>: no horizontal room left (indents exceed the available width)", n.Name)
-		E = lc.refW - S
 		b.width = b.p[3] + b.b[3].w + b.p[1] + b.b[1].w
 	}
 	return
