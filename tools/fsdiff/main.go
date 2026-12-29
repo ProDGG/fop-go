@@ -193,14 +193,15 @@ func (c *comparer) diff(html string) string {
 	}
 	_ = os.WriteFile(filepath.Join(c.dir, "case.pdf"), got, 0o644)
 	gs, ws := pageStreams(got), pageStreams(want)
+	sheet := mediaBox(want)
 	if len(gs) != len(ws) {
 		return fmt.Sprintf("%d pages, want %d", len(gs), len(ws))
 	}
 	for i := range gs {
-		if d := compareText(pdfscan.Run(gs[i]), pdfscan.Run(ws[i])); d != "" {
+		if d := compareText(textsOn(sheet, gs[i]), textsOn(sheet, ws[i])); d != "" {
 			return fmt.Sprintf("page %d: %s", i+1, d)
 		}
-		if d := compareRects(rects(gs[i]), rects(ws[i])); d != "" {
+		if d := compareRects(rectsOn(sheet, gs[i]), rectsOn(sheet, ws[i])); d != "" {
 			return fmt.Sprintf("page %d: %s", i+1, d)
 		}
 	}
@@ -210,6 +211,38 @@ func (c *comparer) diff(html string) string {
 // pageStreams returns the content streams that are not fonts, images or CMaps.
 func pageStreams(pdf []byte) [][]byte {
 	return pdfscan.Streams(pdf)
+}
+
+var mediaBoxRe = regexp.MustCompile(`/MediaBox ?\[\S+ \S+ (\S+?) (\S+?)\]`)
+
+func mediaBox(pdf []byte) rect {
+	r := rect{0, 0, 1e9, 1e9}
+	if m := mediaBoxRe.FindSubmatch(pdf); m != nil {
+		r[2], _ = strconv.ParseFloat(string(m[1]), 64)
+		r[3], _ = strconv.ParseFloat(string(m[2]), 64)
+	}
+	return r
+}
+
+// textsOn and rectsOn leave out what is painted beside the sheet.
+func textsOn(sheet rect, stream []byte) []pdfscan.Text {
+	var res []pdfscan.Text
+	for _, t := range pdfscan.Run(stream) {
+		if t.X < sheet[2] && t.Y > sheet[1]-t.Size && t.Y < sheet[3]+t.Size {
+			res = append(res, t)
+		}
+	}
+	return res
+}
+
+func rectsOn(sheet rect, stream []byte) []rect {
+	var res []rect
+	for _, r := range rects(stream) {
+		if r[0] < sheet[2] && r[2] > sheet[0] && r[1] < sheet[3] && r[3] > sheet[1] {
+			res = append(res, r)
+		}
+	}
+	return res
 }
 
 const eps = 0.06

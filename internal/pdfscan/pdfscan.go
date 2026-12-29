@@ -53,7 +53,7 @@ func Streams(pdf []byte) [][]byte {
 			}
 		}
 		if data == nil {
-			if bytes.Contains(body, []byte(" BT")) || bytes.HasPrefix(body, []byte("BT")) {
+			if bytes.Contains(body, []byte("BT")) && bytes.Contains(body, []byte("ET")) {
 				data = body
 			} else {
 				continue

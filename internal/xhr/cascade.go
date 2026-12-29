@@ -44,6 +44,7 @@ type Matcher struct {
 	// index of entries by the subject's type name (indices ascend, so merging
 	// keeps the cascade order); entries without a type name are in anyTag
 	indexed bool
+	sib     siblings
 	byTag   map[string][]int
 	anyTag  []int
 }
@@ -151,6 +152,7 @@ func declsOf(rule []Declared, o origin) []tagged {
 
 func (m *Matcher) buildIndex() {
 	m.byTag = map[string][]int{}
+	m.sib = siblings{}
 	m.anyTag = nil
 	for i, en := range m.entries {
 		tag := ""
@@ -181,7 +183,7 @@ func (m *Matcher) matching(e *xmldom.Node, pseudo string) []*selEntry {
 			i, b = b[0], b[1:]
 		}
 		en := m.entries[i]
-		if en.sel.Pseudo != pseudo || !en.sel.Matches(e) {
+		if en.sel.Pseudo != pseudo || !en.sel.Matches(e, m.sib) {
 			continue
 		}
 		res = append(res, en)

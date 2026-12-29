@@ -113,7 +113,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 		dumpBox(opts.Dump, rootBox, 0)
 	}
 	lc.rootLayer.layoutPages(lc)
-	calcLayerBounds(lc.rootLayer)
+	calcLayerBounds(d.mainLayer)
 
 	pdoc := pdf.NewDocument()
 	pdoc.ITextNumbers = true
@@ -146,23 +146,25 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// paintingHeight returns the bottom of the outer margin boxes of the whole tree.
+// paintingHeight returns the bottom of the outer margin boxes of the whole tree
+// (PaintingInfo.outerMarginCorner); clipped content does not count.
 func paintingHeight(b *Box) int {
-	maxY := b.absY + b.height
-	var walk func(x *Box)
-	walk = func(x *Box) {
-		if y := x.absY + x.height; y > maxY && x.Kind != KInline {
-			maxY = y
-		}
-		for _, c := range x.children {
-			walk(c)
-		}
-		if x.persistentBFC != nil {
-			x.persistentBFC.performOnFloats(func(f *Box) { walk(f) })
+	y := b.absY + b.height
+	if b.Style.IsOverflowApplies() && !b.Style.IsOverflowVisible() {
+		return y
+	}
+	if b.persistentBFC != nil {
+		b.persistentBFC.performOnFloats(func(f *Box) { y = max(y, paintingHeight(f)) })
+	}
+	for _, c := range b.children {
+		y = max(y, paintingHeight(c))
+	}
+	for _, o := range b.inlineChildren {
+		if c, ok := o.(*Box); ok {
+			y = max(y, paintingHeight(c))
 		}
 	}
-	walk(b)
-	return maxY
+	return y
 }
 
 var outlineRoot = map[string]bool{"blockquote": true, "details": true, "fieldset": true, "figure": true, "td": true}

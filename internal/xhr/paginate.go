@@ -75,8 +75,10 @@ func (b *Box) analyzePageBreaks(lc *LayoutContext, container *contentLimits) {
 	case b.Kind == KLine:
 		container.updateTop(lc, b.absY)
 		container.updateBottom(lc, b.absY+b.height)
-		return
+		return // the inline content does not count
 	case b.Kind != KTable && !(b.Kind == KRow && b.table().Style.IsPaginateTable()):
+		container.updateTop(lc, b.absY)
+		container.updateBottom(lc, b.absY+b.height)
 		for _, c := range b.children {
 			c.analyzePageBreaks(lc, container)
 		}
@@ -373,5 +375,25 @@ func (p *painter) visible(b *Box) bool {
 	if b.boundsSet {
 		return p.clip.Intersects(b.bounds)
 	}
-	return p.clip.Intersects(b.paintingClipEdge())
+	return p.clip.Intersects(b.paintingClipEdge()) || b.Kind == KLine && p.intersectsInlineBlocks(b)
+}
+
+func (p *painter) intersectsInlineBlocks(b *Box) bool {
+	hit := func(c *Box) bool {
+		if c.Kind == KInline {
+			return p.intersectsInlineBlocks(c)
+		}
+		return p.intersectsAny(c, c)
+	}
+	for _, c := range b.children {
+		if hit(c) {
+			return true
+		}
+	}
+	for _, o := range b.inlineChildren {
+		if c, ok := o.(*Box); ok && hit(c) {
+			return true
+		}
+	}
+	return false
 }

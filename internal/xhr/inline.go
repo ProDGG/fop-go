@@ -992,7 +992,7 @@ func alignInlineContent(box *Box, ascent, descent float32, va *vaContext) {
 	case "text-bottom":
 		box.y = int(javaRound(float32(m.textBottom) - descent - ascent))
 	case "middle":
-		box.y = int(javaRound(float32(m.baseline-m.textTop)/2 - (ascent+descent)/2))
+		box.y = int(javaRound(float32((m.baseline-m.textTop)/2) - (ascent+descent)/2))
 	case "super":
 		box.y = int(javaRound(float32(m.baseline) - (3*ascent)/2))
 	case "sub":
@@ -1127,7 +1127,7 @@ func (box *Box) saveLine(lc *LayoutContext, current *Box, minHeight, maxAvail in
 	current.contentStart = contentStart
 	current.prunePendingInlineBoxes()
 	total := positionHorizontallyBox(current, 0)
-	current.contentWidth = total
+	current.setContentWidth(total)
 	positionVertically(lc, box, current, marker)
 	if current.height != 0 && current.height < minHeight && !current.isContainsOnlyBlockLevelContent() {
 		current.height = minHeight
@@ -1461,7 +1461,7 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 	if currentLine.isFirstLine() && currentLine.height == 0 && marker != nil {
 		lc.markerData = marker
 	}
-	box.contentWidth = maxAvail
+	box.setContentWidth(maxAvail)
 	box.height = currentLine.y + currentLine.height
 }
 

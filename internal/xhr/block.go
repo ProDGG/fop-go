@@ -77,6 +77,9 @@ func (b *Box) getCSSFitToWidth() int {
 }
 
 func (b *Box) getCSSHeight() int {
+	if b.fixedRect != nil {
+		return b.fixedRect.H
+	}
 	if b.Kind == KCell {
 		if b.Style.IsAutoHeight() {
 			return -1
@@ -103,6 +106,9 @@ func (b *Box) getCSSHeight() int {
 }
 
 func (b *Box) isAutoHeight() bool {
+	if b.fixedRect != nil {
+		return false
+	}
 	if b.Kind == KRow || b.Kind == KCell {
 		return b.Style.IsAutoHeight() || !b.Style.HasAbsoluteUnit("height")
 	}
@@ -287,9 +293,9 @@ func (b *Box) calcDimensionsW(lc *LayoutContext, cssWidth int) {
 	b.leftMBP = int(margin.Left) + int(border.Left) + int(padding.Left)
 	b.rightMBP = int(padding.Right) + int(border.Right) + int(margin.Right)
 	if style.IsDynamicAutoWidth() {
-		b.contentWidth = b.calcEffPageRelativeWidth(lc)
+		b.setContentWidth(b.calcEffPageRelativeWidth(lc))
 	} else {
-		b.contentWidth = b.containingBlockWidth() - b.leftMBP - b.rightMBP
+		b.setContentWidth(b.containingBlockWidth() - b.leftMBP - b.rightMBP)
 	}
 	b.height = 0
 	if !b.anonymous || (b.fromCaptionedTbl && b.floated != nil) {
@@ -297,14 +303,14 @@ func (b *Box) calcDimensionsW(lc *LayoutContext, cssWidth int) {
 		borderBox := style.IsBorderBox()
 		if cssWidth != -1 {
 			if borderBox {
-				b.contentWidth = cssWidth - int(border.Width()) - int(padding.Width())
+				b.setContentWidth(cssWidth - int(border.Width()) - int(padding.Width()))
 			} else {
-				b.contentWidth = cssWidth
+				b.setContentWidth(cssWidth)
 			}
 		} else if style.IsAbsolute() || style.IsFixed() {
 			pinned = b.calcPinnedContentWidth()
 			if pinned != -1 {
-				b.contentWidth = pinned
+				b.setContentWidth(pinned)
 			}
 		}
 		cssHeight := b.getCSSHeight()
@@ -323,7 +329,7 @@ func (b *Box) calcDimensionsW(lc *LayoutContext, cssWidth int) {
 			}
 		}
 		if re != nil {
-			b.contentWidth = re.intrinsicWidth()
+			b.setContentWidth(re.intrinsicWidth())
 			b.height = re.intrinsicHeight()
 			b.replaced = re
 		} else if cssWidth == -1 && pinned == -1 && style.IsCanBeShrunkToFit() {
@@ -363,12 +369,12 @@ func (b *Box) applyCSSMinMaxWidth() {
 	if !b.Style.IsMaxWidthNone() {
 		mx := b.cssMaxWidth()
 		if b.contentWidth > mx {
-			b.contentWidth = mx
+			b.setContentWidth(mx)
 		}
 	}
 	mn := b.cssMinWidth()
 	if mn > 0 && b.contentWidth < mn {
-		b.contentWidth = mn
+		b.setContentWidth(mn)
 	}
 }
 
@@ -545,7 +551,7 @@ func (b *Box) calcLayoutHeight(lc *LayoutContext, border *BorderSet, margin *Rec
 
 func (b *Box) calcShrinkToFitWidthIfNeeded(lc *LayoutContext) {
 	if b.needShrinkToFit {
-		b.contentWidth = b.calcShrinkToFitWidth(lc) - b.leftMBP - b.rightMBP
+		b.setContentWidth(b.calcShrinkToFitWidth(lc) - b.leftMBP - b.rightMBP)
 		b.applyCSSMinMaxWidth()
 		b.needShrinkToFit = false
 	}
@@ -1090,7 +1096,7 @@ func (b *Box) calcMinMaxWidth(lc *LayoutContext) {
 		cw := -1
 		if width != -1 {
 			cw = b.getContentWidth()
-			b.contentWidth = width
+			b.setContentWidth(width)
 		}
 		b.minWidth = mbp
 		b.maxWidth = mbp
@@ -1109,7 +1115,7 @@ func (b *Box) calcMinMaxWidth(lc *LayoutContext) {
 			b.maxWidth = minimumMax
 		}
 		if cw != -1 {
-			b.contentWidth = cw
+			b.setContentWidth(cw)
 		}
 	}
 	if b.replaced == nil {

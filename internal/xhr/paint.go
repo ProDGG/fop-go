@@ -210,7 +210,12 @@ func (b *Box) paintingClipEdge() Rect {
 			return b.collapsedBorderBounds()
 		}
 	}
-	return b.paintingBorderEdge()
+	r := b.paintingBorderEdge()
+	if b.isBlockish() && b.Style.IsListItem() {
+		// Flying Saucer: the marker may be anywhere to the left
+		r.X, r.W = 0, r.W+r.X
+	}
+	return r
 }
 
 func (p *painter) inLayer(c *Box, layer *Layer) bool {
@@ -652,7 +657,11 @@ func (p *painter) paintBorder(b *Box) {
 	if !ok {
 		return
 	}
-	p.paintBorders(edge, sides, b.getBorder(), true)
+	bd := b.getBorder()
+	if b.Kind == KTable && b.limits != nil {
+		bd = b.Style.Border() // as TableBox.paintBorder, also with collapsed borders
+	}
+	p.paintBorders(edge, sides, bd, true)
 }
 
 func (p *painter) paintCollapsedBorder(cell *Box, side int) {
@@ -764,16 +773,18 @@ func (p *painter) paintBorderSide(bounds Rect, border *BorderSet, side int, styl
 		p.fillPoly(col, sidePoly(bounds, border, side, 2, 1.0/3))
 	case "inset", "outset", "groove", "ridge":
 		dark := darken(col)
+		// colours of the top/left and the bottom/right sides
 		hi, lo := col, dark
-		switch style {
-		case "inset":
+		if style == "inset" || style == "groove" {
 			hi, lo = dark, col
 		}
-		c := hi
 		if side == sideBottom || side == sideRight {
-			c = lo
+			hi, lo = lo, hi
 		}
-		p.fillPoly(c, sidePoly(bounds, border, side, 0, 1))
+		p.fillPoly(hi, sidePoly(bounds, border, side, 0, 1))
+		if style == "groove" || style == "ridge" {
+			p.fillPoly(lo, sidePoly(bounds, border, side, 1, 0.5))
+		}
 	case "dashed", "dotted":
 		var thick int
 		switch side {
@@ -810,9 +821,47 @@ func (p *painter) paintBorderSide(bounds Rect, border *BorderSet, side int, styl
 	}
 }
 
+// darken is FSRGBColor.darkenColor: the brightness is scaled in the HSB model.
 func darken(c *RGB) *RGB {
-	f := func(v uint8) uint8 { return uint8(float64(v) * 0.7) }
-	return &RGB{f(c.R), f(c.G), f(c.B)}
+	r, g, b := int(c.R), int(c.G), int(c.B)
+	hi, lo := max(r, g, b), min(r, g, b)
+	bright := float32(hi) / 255 * 0.56
+	if hi == lo {
+		v := uint8(bright*255 + 0.5)
+		return &RGB{v, v, v}
+	}
+	sat := float32(hi-lo) / float32(hi)
+	d := float32(hi - lo)
+	rc, gc, bc := float32(hi-r)/d, float32(hi-g)/d, float32(hi-b)/d
+	var hue float32
+	switch hi {
+	case r:
+		hue = bc - gc
+	case g:
+		hue = 2 + rc - bc
+	default:
+		hue = 4 + gc - rc
+	}
+	if hue /= 6; hue < 0 {
+		hue++
+	}
+	h := (hue - float32(math.Floor(float64(hue)))) * 6
+	f := h - float32(math.Floor(float64(h)))
+	u := func(v float32) uint8 { return uint8(v*255 + 0.5) }
+	v, p, q, t := u(bright), u(bright*(1-sat)), u(bright*(1-sat*f)), u(bright*(1-sat*(1-f)))
+	switch int(h) {
+	case 0:
+		return &RGB{v, t, p}
+	case 1:
+		return &RGB{q, v, p}
+	case 2:
+		return &RGB{p, v, t}
+	case 3:
+		return &RGB{p, q, v}
+	case 4:
+		return &RGB{t, p, v}
+	}
+	return &RGB{v, p, q}
 }
 
 // ---- list markers ------------------------------------------------------------------------------
@@ -938,7 +987,7 @@ func (p *painter) paintLineBox(l *Box) {
 	if l.containsDynamicFn {
 		p.updateDynamicFunctions(l)
 		total := positionHorizontallyBox(l, 0)
-		l.contentWidth = total
+		l.setContentWidth(total)
 		l.calcChildLocations()
 		l.align(true)
 	}

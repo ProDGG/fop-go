@@ -92,9 +92,10 @@ func (d *document) reductions() []func() func() {
 				return nil
 			}
 			res = append(res, func() func() { return replace(nil) })
-			if k.tag != "" {
-				res = append(res, func() func() { return replace(k.kids) })
-			} else {
+			switch k.tag {
+			case "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col", "ul", "ol", "li":
+				// unwrapping would leave misplaced content behind
+			case "":
 				res = append(res, func() func() {
 					old := k.text
 					w := strings.Fields(old)
@@ -104,6 +105,8 @@ func (d *document) reductions() []func() func() {
 					k.text = strings.Join(w[:len(w)/2], " ")
 					return func() { k.text = old }
 				})
+			default:
+				res = append(res, func() func() { return replace(k.kids) })
 			}
 			walk(k)
 		}
@@ -195,9 +198,12 @@ func (g *generator) document() *document {
 	if g.on["marginbox"] {
 		for _, b := range []string{"top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right", "left-middle", "right-top"} {
 			if g.p(25) {
+				content := g.pick(`"Page " counter(page)`, `counter(page) " / " counter(pages)`, `"header"`, `"two words"`)
+				if strings.HasPrefix(b, "left") || strings.HasPrefix(b, "right") {
+					content = "counter(page)" // white space at line ends is left out by the engine
+				}
 				st := g.pick("", "font-size: 8pt;", "vertical-align: top;", "text-align: right;", "border-top: 1px solid red;", "font-family: Arial;")
-				d.boxes = append(d.boxes, fmt.Sprintf("@%s { content: %s; %s }", b,
-					g.pick(`"Page " counter(page)`, `counter(page) " / " counter(pages)`, `"header"`, `"two words"`), st))
+				d.boxes = append(d.boxes, fmt.Sprintf("@%s { content: %s; %s }", b, content, st))
 			}
 		}
 	}
@@ -205,7 +211,9 @@ func (g *generator) document() *document {
 		d.css = append(d.css, g.pick(
 			`p:before { content: "- "; font-weight: bold }`, `span:after { content: "*" }`,
 			`div:before { content: counter(c) ". "; counter-increment: c }`, `p:first-child { text-indent: 1em }`,
-			`p:first-letter { font-size: 2em }`, `p:first-line { font-weight: bold }`, `* + p { margin-top: 0 }`))
+			`p:first-letter { font-size: 2em }`, `p:first-line { font-weight: bold }`, `h2:before { content: open-quote } h2:after { content: close-quote attr(class) }`,
+			`tr:nth-child(even) { background-color: silver }`, `p:last-child { font-style: italic }`, `td + td { color: red }`, `div > p { padding-left: 4px }`,
+			`li:before { content: counters(i, ".") " " } ol, ul { counter-reset: i } li { counter-increment: i }`, `* + p { margin-top: 0 }`))
 	}
 	if g.p(30) {
 		d.body.style = append(d.body.style, g.pick("margin: 0", "font-size: 10pt", "font-size: 9px", "line-height: 1.5", "text-align: justify"))
@@ -275,7 +283,10 @@ func (g *generator) block(depth int) *node {
 func (g *generator) boxStyle(n *node) {
 	add := func(s string) { n.style = append(n.style, s) }
 	if g.p(30) {
-		add(g.pick("margin", "margin-top", "margin-bottom", "margin-left") + ": " + g.length())
+		add(g.pick("margin", "margin-top", "margin-bottom", "margin-left", "margin-top: -5px; margin-right") + ": " + g.length())
+	}
+	if g.on["size"] && g.p(10) {
+		add(g.pick("margin-left: auto; margin-right: auto; width: 100px", "box-sizing: border-box; width: 90px; padding: 10px", "margin: 0 auto; width: 50%"))
 	}
 	if g.p(30) {
 		add(g.pick("padding", "padding-left", "padding-bottom", "padding-top") + ": " + g.length())
@@ -289,10 +300,14 @@ func (g *generator) boxStyle(n *node) {
 		}
 	}
 	if g.on["border"] && g.p(40) {
-		add(g.pick("border", "border-top", "border-bottom", "border-left") + ": " + g.pick("1px", "2px", "0.5pt", "thin") + " " + g.pick("solid", "solid", "dashed", "dotted", "double") + " " + g.color())
+		add(g.pick("border", "border-top", "border-bottom", "border-left") + ": " + g.pick("1px", "2px", "0.5pt", "thin") + " " + g.pick("solid", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset") + " " + g.color())
 	}
 	if g.on["background"] && g.p(35) {
 		add("background-color: " + g.color())
+	}
+	if g.on["background"] && g.on["image"] && g.p(20) {
+		add("background-image: url(data:image/png;base64," + pngData + "); background-repeat: " + g.pick("repeat", "no-repeat", "repeat-x", "repeat-y") +
+			"; background-position: " + g.pick("0 0", "right bottom", "50% 50%", "10px 5px"))
 	}
 	if g.on["align"] && g.p(35) {
 		add("text-align: " + g.pick("left", "right", "center", "justify"))
@@ -301,7 +316,10 @@ func (g *generator) boxStyle(n *node) {
 		if g.p(30) {
 			add(g.pick("font-size: 8pt", "font-size: 14px", "font-size: 1.3em", "font-size: 80%", "font-size: small", "line-height: 1.2", "line-height: 20px",
 				"text-indent: 15px", "letter-spacing: 1px", "white-space: nowrap", "white-space: pre-wrap", "text-transform: uppercase", "font-style: italic",
-				"text-decoration: underline", "word-wrap: break-word", "font-weight: bold", "color: red", "word-spacing: 3px", "white-space: pre-line"))
+				"text-decoration: underline", "word-wrap: break-word", "font-weight: bold", "color: red", "word-spacing: 3px", "white-space: pre-line",
+				"text-transform: capitalize", "font-variant: small-caps", "text-decoration: line-through", "text-decoration: overline", "font-size: larger",
+				"font-size: 1.1ex", "line-height: 150%", "line-height: 1.8em", "font: italic bold 11pt/1.3 Arial", "visibility: hidden", "text-indent: 5%",
+				"-fs-text-decoration-extent: block; text-decoration: underline"))
 		}
 	}
 	if g.on["overflow"] && g.p(20) {
@@ -360,7 +378,8 @@ func (g *generator) inlines(n *node, max int) {
 func (g *generator) list(depth int) *node {
 	n := &node{tag: g.pick("ul", "ol")}
 	if g.p(40) {
-		n.style = append(n.style, g.pick("list-style-type: square", "list-style-type: circle", "list-style-type: lower-roman", "list-style-type: upper-alpha", "list-style-type: none", "list-style-position: inside", "padding-left: 10px", "margin: 0"))
+		n.style = append(n.style, g.pick("list-style-type: square", "list-style-type: circle", "list-style-type: lower-roman", "list-style-type: upper-alpha", "list-style-type: none", "list-style-type: lower-latin", "list-style-type: decimal-leading-zero",
+			"list-style-image: url(data:image/png;base64,"+pngData+")", "list-style-position: inside", "padding-left: 10px", "margin: 0"))
 	}
 	for i := 1 + g.Intn(4); i > 0; i-- {
 		g.left--

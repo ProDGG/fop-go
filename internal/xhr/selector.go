@@ -1,6 +1,8 @@
 package xhr
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ProDGG/fop-go/xmldom"
@@ -20,6 +22,7 @@ const (
 	cAttrContains
 	cFirstChild
 	cLastChild
+	cNthChild
 	cLang
 	cLink
 	cNever // :hover, :visited, :focus ... never match in a print renderer
@@ -29,6 +32,7 @@ type cond struct {
 	kind condKind
 	name string
 	val  string
+	a, b int // :nth-child(an+b)
 }
 
 type compound struct {
@@ -215,9 +219,21 @@ func parseSelector(s string) (*Selector, bool) {
 				case "link":
 					c.conds = append(c.conds, cond{kind: cLink})
 					sel.Spec[1]++
-				default: // :visited :hover :active :focus ... never match when printing
+				case "nth-child", "even", "odd":
+					if name != "nth-child" {
+						arg = name
+					}
+					a, b, ok := parseNth(arg)
+					if !ok {
+						return nil, false
+					}
+					c.conds = append(c.conds, cond{kind: cNthChild, a: a, b: b})
+					sel.Spec[1]++
+				case "visited", "hover", "active", "focus": // never match when printing
 					c.conds = append(c.conds, cond{kind: cNever})
 					sel.Spec[1]++
+				default: // the rule is dropped
+					return nil, false
 				}
 			} else {
 				break
@@ -240,6 +256,40 @@ func parseSelector(s string) (*Selector, bool) {
 		}
 	}
 	return sel, len(sel.parts) > 0
+}
+
+var nthRe = regexp.MustCompile(`^([-+]?)(\d*)n(?:\s*([-+])\s*(\d+))?$`)
+
+// parseNth parses the argument of :nth-child().
+func parseNth(s string) (a, b int, ok bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch s {
+	case "even":
+		return 2, 0, true
+	case "odd":
+		return 2, 1, true
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		return 0, n, true
+	}
+	m := nthRe.FindStringSubmatch(s)
+	if m == nil {
+		return 0, 0, false
+	}
+	a = 1
+	if m[2] != "" {
+		a, _ = strconv.Atoi(m[2])
+	}
+	if m[1] == "-" {
+		a = -a
+	}
+	if m[4] != "" {
+		b, _ = strconv.Atoi(m[4])
+	}
+	if m[3] == "-" {
+		b = -b
+	}
+	return a, b, true
 }
 
 func parseAttrCond(s string) (cond, bool) {
@@ -288,7 +338,7 @@ func hasClass(n *xmldom.Node, cls string) bool {
 	return false
 }
 
-func (c *compound) matches(n *xmldom.Node) bool {
+func (c *compound) matches(n *xmldom.Node, sib siblings) bool {
 	if c.tag != "*" && !strings.EqualFold(c.tag, n.Name) {
 		return false
 	}
@@ -334,11 +384,16 @@ func (c *compound) matches(n *xmldom.Node) bool {
 				return false
 			}
 		case cFirstChild:
-			if prevElem(n) != nil {
+			if sib.of(n).prev != nil {
 				return false
 			}
 		case cLastChild:
-			if nextElem(n) != nil {
+			if sib.of(n).next != nil {
+				return false
+			}
+		case cNthChild:
+			d := sib.of(n).pos - cd.b
+			if d != 0 && (cd.a == 0 || d%cd.a != 0 || d/cd.a < 0) {
 				return false
 			}
 		case cLink:
@@ -366,44 +421,43 @@ func (c *compound) matches(n *xmldom.Node) bool {
 	return true
 }
 
-func prevElem(n *xmldom.Node) *xmldom.Node {
-	if n.Parent == nil {
-		return nil
-	}
-	var prev *xmldom.Node
-	for _, c := range n.Parent.Children {
-		if c == n {
-			return prev
-		}
-		if c.Type == xmldom.ElementNode {
-			prev = c
-		}
-	}
-	return nil
+// siblings remembers the position of elements among their siblings.
+type siblings map[*xmldom.Node]siblingInfo
+
+type siblingInfo struct {
+	prev, next *xmldom.Node
+	pos        int // from 1
 }
 
-func nextElem(n *xmldom.Node) *xmldom.Node {
-	if n.Parent == nil {
-		return nil
+func (s siblings) of(n *xmldom.Node) siblingInfo {
+	if r, ok := s[n]; ok || n.Parent == nil {
+		return r
 	}
-	seen := false
+	var prev *xmldom.Node
+	pos := 0
 	for _, c := range n.Parent.Children {
-		if c == n {
-			seen = true
+		if c.Type != xmldom.ElementNode {
 			continue
 		}
-		if seen && c.Type == xmldom.ElementNode {
-			return c
+		pos++
+		if prev != nil {
+			p := s[prev]
+			p.next = c
+			s[prev] = p
 		}
+		s[c] = siblingInfo{prev: prev, pos: pos}
+		prev = c
 	}
-	return nil
+	return s[n]
 }
 
 // Matches reports whether the selector's subject is element n.
-func (s *Selector) Matches(n *xmldom.Node) bool { return s.matchFrom(len(s.parts)-1, n) }
+func (s *Selector) Matches(n *xmldom.Node, sib siblings) bool {
+	return s.matchFrom(len(s.parts)-1, n, sib)
+}
 
-func (s *Selector) matchFrom(i int, n *xmldom.Node) bool {
-	if n == nil || n.Type != xmldom.ElementNode || !s.parts[i].matches(n) {
+func (s *Selector) matchFrom(i int, n *xmldom.Node, sib siblings) bool {
+	if n == nil || n.Type != xmldom.ElementNode || !s.parts[i].matches(n, sib) {
 		return false
 	}
 	if i == 0 {
@@ -411,12 +465,12 @@ func (s *Selector) matchFrom(i int, n *xmldom.Node) bool {
 	}
 	switch s.parts[i].comb {
 	case '>':
-		return s.matchFrom(i-1, n.Parent)
+		return s.matchFrom(i-1, n.Parent, sib)
 	case '+':
-		return s.matchFrom(i-1, prevElem(n))
+		return s.matchFrom(i-1, sib.of(n).prev, sib)
 	default:
 		for p := n.Parent; p != nil && p.Type == xmldom.ElementNode; p = p.Parent {
-			if s.matchFrom(i-1, p) {
+			if s.matchFrom(i-1, p, sib) {
 				return true
 			}
 		}

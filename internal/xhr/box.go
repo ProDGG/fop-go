@@ -403,6 +403,8 @@ func (b *Box) getContentWidth() int {
 	return b.contentWidth
 }
 
+func (b *Box) setContentWidth(w int) { b.contentWidth = max(w, 0) }
+
 func (b *Box) styleMargin() *RectSet {
 	return b.Style.MarginRect(float32(b.containingBlockWidth()))
 }

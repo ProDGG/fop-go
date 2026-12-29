@@ -309,13 +309,19 @@ func (s *Style) calcLength(name string, v Value, base float32) float32 {
 			}
 		case "ex":
 			if name == "font-size" {
-				abs = rel * s.parent.Font().Size / 2
+				abs = rel * s.parent.xHeight()
 			} else {
-				abs = rel * s.Font().Size / 2
+				abs = rel * s.xHeight()
 			}
 		}
 	}
 	return float32(math.Floor(float64(abs) + 0.5))
+}
+
+// xHeight is SharedContext.getXHeight.
+func (s *Style) xHeight() float32 {
+	m := s.FontMetrics()
+	return m.Ascent - 2*float32(math.Abs(float64(m.StrikeOffset))) + m.StrikeThickness
 }
 
 // Color returns the colour of a property (nil for transparent).

@@ -177,9 +177,9 @@ func (t *Box) tableCalcMinMaxWidth(lc *LayoutContext) {
 
 func (t *Box) tableCalcWidth() {
 	if t.minWidth > t.width() {
-		t.contentWidth += t.minWidth - t.width()
+		t.setContentWidth(t.contentWidth + (t.minWidth - t.width()))
 	} else if t.Style.IsIdent("width", "auto") && t.maxWidth < t.width() {
-		t.contentWidth -= t.width() - t.maxWidth
+		t.setContentWidth(t.contentWidth - (t.width() - t.maxWidth))
 	}
 }
 
@@ -553,7 +553,7 @@ func (s *Box) lastRow() *Box {
 
 func (c *Box) setLayoutWidth(lc *LayoutContext, width int) {
 	c.calcDimensions(lc)
-	c.contentWidth = width - c.leftMBP - c.rightMBP
+	c.setContentWidth(width - c.leftMBP - c.rightMBP)
 }
 
 func (c *Box) outerStyleWidth() *Length {
