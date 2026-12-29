@@ -253,6 +253,16 @@ func (p *Page) Transform(a, b, c, d, e, f float64) {
 // FillRGB sets the non-stroking colour.
 func (p *Page) FillRGB(r, g, b float64) { p.op("%s %s %s rg", p.n(r), p.n(g), p.n(b)) }
 
+// TextOutline makes the following text filled and stroked with lines of width
+// w, a substitute for a missing bold font; 0 returns to filled text.
+func (p *Page) TextOutline(w float64) {
+	if w == 0 {
+		p.buf.WriteString("0 Tr 1 w\n")
+		return
+	}
+	p.op("2 Tr %s w", p.n(w))
+}
+
 // StrokeRGB sets the stroking colour.
 func (p *Page) StrokeRGB(r, g, b float64) { p.op("%s %s %s RG", p.n(r), p.n(g), p.n(b)) }
 
@@ -397,6 +407,12 @@ type Glyph struct {
 
 // Text draws glyphs starting at (x, y) on the baseline.
 func (p *Page) Text(f *Font, size, x, y float64, glyphs []Glyph) {
+	p.SlantedText(f, size, x, y, 0, glyphs)
+}
+
+// SlantedText is Text with the letters sheared to the right by slant (the
+// tangent of the angle), a substitute for a missing italic font.
+func (p *Page) SlantedText(f *Font, size, x, y, slant float64, glyphs []Glyph) {
 	if len(glyphs) == 0 {
 		return
 	}
@@ -407,10 +423,19 @@ func (p *Page) Text(f *Font, size, x, y float64, glyphs []Glyph) {
 	b = append(b, ' ')
 	b = p.doc.appendNum(b, size)
 	b = append(b, " Tf "...)
+	if slant != 0 {
+		b = append(b, "1 0 "...)
+		b = strconv.AppendFloat(b, slant, 'f', -1, 64)
+		b = append(b, " 1 "...)
+	}
 	b = p.doc.appendNum(b, x)
 	b = append(b, ' ')
 	b = p.doc.appendNum(b, y)
-	b = append(b, " Td\n["...)
+	if slant != 0 {
+		b = append(b, " Tm\n["...)
+	} else {
+		b = append(b, " Td\n["...)
+	}
 	p.buf.Write(b)
 	inStr := false
 	for _, g := range glyphs {

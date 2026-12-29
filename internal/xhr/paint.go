@@ -1158,7 +1158,16 @@ func (p *painter) drawString(f *FSFont, col *RGB, s string, x, y float64, info *
 		glyphs = append(glyphs, g)
 	}
 	// the text origin
-	p.page.Text(pf, size, p.px(x), p.py(y), glyphs)
+	slant := 0.0
+	if f.slanted {
+		slant = 0.21256
+	}
+	if f.outline {
+		p.page.StrokeRGB(float64(p.color.R)/255, float64(p.color.G)/255, float64(p.color.B)/255)
+		p.page.TextOutline(size * 0.04)
+		defer p.page.TextOutline(0)
+	}
+	p.page.SlantedText(pf, size, p.px(x), p.py(y), slant, glyphs)
 }
 
 func (p *painter) drawImage(img *Image, x, y int) {

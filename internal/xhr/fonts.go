@@ -105,7 +105,10 @@ func (d *FontDesc) HasGlyph(r rune) bool {
 type FSFont struct {
 	Desc *FontDesc
 	Size float32
-	fe   *FontEngine // to report missing characters
+	// the family lacks the requested style, which is then imitated:
+	slanted bool        // italic: the upright letters are sheared
+	outline bool        // bold: the letters are stroked, too
+	fe      *FontEngine // to report missing characters
 }
 
 // Width implements ITextTextRenderer.getWidth.
@@ -238,7 +241,9 @@ type FontEngine struct {
 
 // NewFontEngine builds an engine with the bundled Liberation fonts registered
 // under the PDF base-14 family names, plus "Arial" (Liberation Sans carrying
-// Arial's vertical metrics).
+// Arial's vertical metrics). As in the reference environment, which registers
+// arial.ttf and arialbd.ttf, Arial has no italic faces: Flying Saucer shears the
+// upright letters, and their widths decide the line breaks.
 func NewFontEngine() *FontEngine {
 	baseOnce.Do(func() { baseFamilies = buildBaseFamilies() })
 	fe := &FontEngine{families: make(map[string]*FontFamily, len(baseFamilies)+4), cache: map[string]*FontDesc{}}
@@ -269,8 +274,7 @@ func buildBaseFamilies() map[string]*FontFamily {
 		afm    string
 	}{
 		{[]string{"Arial"}, "liberation sans", map[member]*[2]int{
-			{400, false}: {2060, -665}, {700, false}: {2084, -771},
-			{400, true}: {2060, -665}, {700, true}: {2084, -771}}, ""},
+			{400, false}: {2060, -665}, {700, false}: {2084, -771}}, ""},
 		{[]string{"Helvetica", "SansSerif", "Dialog"}, "liberation sans", nil, "Helvetica"},
 		{[]string{"Serif", "TimesRoman", "Times"}, "liberation serif", nil, "Times"},
 		{[]string{"Courier", "Monospaced", "DialogInput"}, "liberation mono", nil, "Courier"},
@@ -278,6 +282,9 @@ func buildBaseFamilies() map[string]*FontFamily {
 	for _, fdef := range families {
 		fam := &FontFamily{Name: fdef.names[0]}
 		for _, m := range members {
+			if m.it && fdef.bbox != nil {
+				continue
+			}
 			face := fm.Select([]string{fdef.family}, m.w, m.it)
 			if face == nil {
 				continue
@@ -310,7 +317,11 @@ func buildBaseFamilies() map[string]*FontFamily {
 				fam.add(newBase14Desc(ft, m.w, m.it, tbl[[2]int{m.w, it}], key))
 				continue
 			}
-			fam.add(NewFontDesc(ft, m.w, m.it, bb))
+			d := NewFontDesc(ft, m.w, m.it, bb)
+			if bb != nil {
+				d.underlinePos = -217 // post table of Arial (Liberation Sans: -67, Bold: -2)
+			}
+			fam.add(d)
 		}
 		for _, n := range fdef.names {
 			fe.families[n] = fam
@@ -471,13 +482,11 @@ func (fe *FontEngine) Resolve(families []string, size float32, weight, style str
 		}
 		return nil
 	}
-	for _, f := range families {
+	for _, f := range append(families[:len(families):len(families)], "Serif") {
 		if d := try(f); d != nil {
-			return &FSFont{Desc: d, Size: size, fe: fe}
+			// ITextOutputDevice.drawString; oblique is not imitated
+			return &FSFont{Desc: d, Size: size, slanted: style == "italic" && !d.Italic, outline: w > d.Weight, fe: fe}
 		}
-	}
-	if d := try("Serif"); d != nil {
-		return &FSFont{Desc: d, Size: size, fe: fe}
 	}
 	return nil
 }
