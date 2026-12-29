@@ -277,8 +277,8 @@ Go 1.24.7, шрифты встроенные (`NoSystemFonts`):
 
 | Бенчмарк | Что делает | Страниц | Время/оп | Память/оп | Аллокаций/оп |
 |---|---|---:|---:|---:|---:|
-| `BenchmarkInvoice` | XML + XSLT → XSL-FO → PDF, счёт из `examples/invoice` | 1 | 6.3 ms | 3.3 MB | 27 тыс. |
-| `BenchmarkFeaturesFO` | готовый XSL-FO, `examples/features` (оглавление, таблицы, колонки, картинки) | 15 | 60.4 ms | 52.5 MB | 254 тыс. |
+| `BenchmarkInvoice` | XML + XSLT → XSL-FO → PDF, счёт из `examples/invoice` | 1 | 6.3 ms | 4.1 MB | 34 тыс. |
+| `BenchmarkFeaturesFO` | готовый XSL-FO, `examples/features` (оглавление, таблицы, колонки, картинки) | 15 | 60.4 ms | 61.5 MB | 328 тыс. |
 | `BenchmarkHTMLSynthetic` | XML + XSLT → HTML → PDF, таблица на 1500 строк, нумерация страниц | 53 | 332 ms | 171 MB | 1.5 млн |
 
 Большой отчёт на 67 страниц (реальные шаблоны XSLT, ~500 КБ HTML) целиком, от XML до PDF, занимает около
