@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/fo"
 	"github.com/ProDGG/fop-go/internal/pdf"
 )
@@ -16,14 +17,14 @@ import (
 var SVGRasterize = true
 
 func init() {
-	SVGLoader = func(data []byte) (*SVGImage, error) {
-		d, err := fo.ParseSVGDrawing(data, nil)
+	SVGLoader = func(data []byte, stop *cancel.Checker) (*SVGImage, error) {
+		d, err := fo.ParseSVGDrawing(data, nil, stop)
 		if err != nil {
 			return nil, err
 		}
 		s := &SVGImage{W: d.W, H: d.H, Draw: func(p *pdf.Page, x, y, w, h float64) { d.Draw(p, x, y, w, h) }}
 		if SVGRasterize {
-			s.Raster = rasterizeDrawing(d)
+			s.Raster = rasterizeDrawing(d, stop)
 		}
 		return s, nil
 	}
@@ -31,7 +32,7 @@ func init() {
 
 // rasterizeDrawing paints the drawing on a scratch page and scan-converts the
 // resulting fills (8x8 supersampling) into an RGBA bitmap.
-func rasterizeDrawing(d *fo.SVGDrawing) image.Image {
+func rasterizeDrawing(d *fo.SVGDrawing, stop *cancel.Checker) image.Image {
 	w, h := int(math.Ceil(d.W)), int(math.Ceil(d.H))
 	if w <= 0 || h <= 0 || w > 4096 || h > 4096 {
 		return nil
@@ -39,12 +40,12 @@ func rasterizeDrawing(d *fo.SVGDrawing) image.Image {
 	doc := pdf.NewDocument()
 	pg := doc.NewPage(float64(w), float64(h))
 	d.Draw(pg, 0, 0, d.W, d.H)
-	return rasterizeOps(string(pg.Content()), w, h)
+	return rasterizeOps(string(pg.Content()), w, h, stop)
 }
 
 type rpt struct{ x, y float64 }
 
-func rasterizeOps(ops string, w, h int) image.Image {
+func rasterizeOps(ops string, w, h int, stop *cancel.Checker) image.Image {
 	ss := 32 // close to exact area coverage
 	if w*h > 40000 {
 		ss = 16
@@ -121,7 +122,7 @@ func rasterizeOps(ops string, w, h int) image.Image {
 			flush()
 		case "f", "F", "f*":
 			flush()
-			compositeFill(img, path, fill, t == "f*", ss)
+			compositeFill(img, path, fill, t == "f*", ss, stop)
 			path = nil
 		case "n", "S", "s", "W", "W*":
 			if t != "W" && t != "W*" {
@@ -135,7 +136,7 @@ func rasterizeOps(ops string, w, h int) image.Image {
 }
 
 // compositeFill scan-converts the polygons and blends the colour over img.
-func compositeFill(img *image.NRGBA, polys [][]rpt, col [3]float64, evenOdd bool, ss int) {
+func compositeFill(img *image.NRGBA, polys [][]rpt, col [3]float64, evenOdd bool, ss int, stop *cancel.Checker) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	cov := make([]float64, w)
@@ -162,6 +163,7 @@ func compositeFill(img *image.NRGBA, polys [][]rpt, col [3]float64, evenOdd bool
 		dir int
 	}
 	for py := y0p; py < y1p; py++ {
+		stop.Check()
 		for i := range cov {
 			cov[i] = 0
 		}

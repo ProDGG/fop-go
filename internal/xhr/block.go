@@ -10,6 +10,7 @@ import (
 
 // layoutBox is the virtual layout(LayoutContext) of the box classes.
 func (b *Box) layoutBox(lc *LayoutContext) {
+	lc.doc.ctx.Stop.Check()
 	switch b.Kind {
 	case KAnon:
 		b.layoutInlineChildren(lc, 0, b.calcInitialBreakAtLine(lc), true)
@@ -1063,6 +1064,7 @@ func (b *Box) isVerticalMarginsAdjoin(lc *LayoutContext) bool {
 // ---- min/max widths -----------------------------------------------------------------
 
 func (b *Box) calcMinMaxWidth(lc *LayoutContext) {
+	lc.doc.ctx.Stop.Check()
 	if b.Kind == KTable {
 		b.tableCalcMinMaxWidth(lc)
 		return

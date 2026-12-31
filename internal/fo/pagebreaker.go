@@ -468,7 +468,7 @@ func (b *pageBreaker) separator() ([]fkid, int) {
 }
 
 func (b *pageBreaker) algorithm(seq *blockSeq) *pageBreaking {
-	return &pageBreaking{seq: seq, columns: b.pp, recover: true, sep: b.sepH}
+	return &pageBreaking{stop: b.s.e.opts.Stop, seq: seq, columns: b.pp, recover: true, sep: b.sepH}
 }
 
 func (b *pageBreaker) run() {

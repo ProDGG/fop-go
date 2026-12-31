@@ -125,6 +125,7 @@ func (e *Engine) renderOnce(root *Node) (doc *pdf.Document, err error) {
 	}
 	doc = pdf.NewDocument()
 	doc.Compress = e.opts.Compress
+	doc.Stop = e.opts.Stop
 	var links []pendingLink
 	endPrev := 0 // ending page number of the previous sequence (FOP: Root.endingPageNumberOfPreviousSequence)
 	title := ""
@@ -294,6 +295,7 @@ func (s *seqRun) renderPage(p *outPage, first bool) {
 	if e.opts.MaxPages > 0 && len(s.doc.Pages) >= e.opts.MaxPages {
 		panic(pageLimit{fmt.Errorf("%w: more than %d pages", pdf.ErrPageLimit, e.opts.MaxPages)})
 	}
+	e.opts.Stop.Check()
 	pg := s.doc.NewPage(pm.w, pm.h)
 	pageIdx := len(s.doc.Pages) - 1
 	rc := &renderCtx{e: e, doc: s.doc, pg: pg, pageIdx: pageIdx, pageNum: fmtPage(pnum, s.pageFmt),

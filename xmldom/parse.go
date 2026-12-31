@@ -2,11 +2,14 @@ package xmldom
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ProDGG/fop-go/internal/cancel"
 )
 
 // Parse reads an XML document into a tree.
@@ -28,6 +31,15 @@ const MaxDepth = 10000
 // ParseBytes parses an XML document. Entities declared in the internal DTD
 // subset are expanded; external ones are never loaded.
 func ParseBytes(data []byte) (*Node, error) {
+	return ParseBytesContext(context.Background(), data)
+}
+
+// ParseBytesContext is ParseBytes that gives up when ctx is done.
+func ParseBytesContext(ctx context.Context, data []byte) (*Node, error) {
+	stop := cancel.New(ctx)
+	if err := stop.Err(); err != nil {
+		return nil, err
+	}
 	data = decodeUTF16(data)
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	d := xml.NewDecoder(bytes.NewReader(data))
@@ -38,6 +50,9 @@ func ParseBytes(data []byte) (*Node, error) {
 	cur := doc
 	depth := 0
 	for {
+		if err := stop.TickErr(); err != nil {
+			return nil, err
+		}
 		tok, err := d.RawToken()
 		if err == io.EOF {
 			break

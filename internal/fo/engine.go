@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/font"
 )
 
@@ -32,6 +33,8 @@ type Options struct {
 	// MaxPages stops rendering with pdf.ErrPageLimit once the document needs
 	// more pages (0 = unlimited).
 	MaxPages int
+	// Stop ends rendering with a cancel.Stopped panic once its context is done.
+	Stop *cancel.Checker
 }
 
 // Engine holds state shared by all pages of one rendering run.

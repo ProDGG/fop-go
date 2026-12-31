@@ -441,6 +441,7 @@ func (l *Layer) pageSequenceStart(seqs []*Box, page *PageBox) int {
 func (l *Layer) layoutPages(lc *LayoutContext) {
 	lc.rootDocLayer = lc.rootLayer
 	for _, pb := range append([]*PageBox(nil), l.pages...) {
+		lc.doc.ctx.Stop.Check()
 		pb.layout(lc)
 	}
 }

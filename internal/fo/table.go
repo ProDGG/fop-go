@@ -355,6 +355,7 @@ func (lc *lctx) fillGrid(t *table, rows []*effRow) {
 
 // layoutCell lays out the content of a cell.
 func (lc *lctx) layoutCell(t *table, c *cellInfo, S, E float64) {
+	lc.e.opts.Stop.Check()
 	e := lc.e
 	cb := newBlock()
 	cb.kind = lkCell

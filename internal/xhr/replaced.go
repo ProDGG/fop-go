@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/pdf"
 )
 
@@ -57,7 +58,7 @@ type SVGImage struct {
 }
 
 // SVGLoader parses SVG data; installed by the package that owns the SVG renderer.
-var SVGLoader func(data []byte) (*SVGImage, error)
+var SVGLoader func(data []byte, stop *cancel.Checker) (*SVGImage, error)
 
 // Replaced is a replaced element (image) attached to a box.
 type Replaced struct {
@@ -74,6 +75,7 @@ func (r *Replaced) baseline() int        { return 0 }
 type ImageCache struct {
 	cache   map[string]*Image
 	Resolve func(uri string) ([]byte, error)
+	stop    *cancel.Checker
 	Warn    func(string) // receives the reason when an image cannot be used
 }
 
@@ -88,7 +90,9 @@ func (c *ImageCache) get(uri string) *Image {
 		}
 		return im.clone()
 	}
+	c.stop.Check()
 	im, err := c.load(uri)
+	c.stop.Check() // rather than a warning about the image
 	c.cache[uri] = im
 	if err != nil {
 		if c.Warn != nil {
@@ -147,7 +151,7 @@ func (c *ImageCache) load(uri string) (*Image, error) {
 	} else {
 		return nil, fmt.Errorf("no resource loader")
 	}
-	im, err := decodeImage(data)
+	im, err := decodeImage(data, c.stop)
 	if err != nil {
 		return nil, err
 	}
@@ -155,18 +159,18 @@ func (c *ImageCache) load(uri string) (*Image, error) {
 	return im, nil
 }
 
-func decodeImage(data []byte) (*Image, error) {
+func decodeImage(data []byte, stop *cancel.Checker) (*Image, error) {
 	t := bytes.TrimSpace(data)
 	if len(t) > 0 && t[0] == '<' {
 		if SVGLoader == nil {
 			return nil, fmt.Errorf("svg unsupported")
 		}
-		s, err := SVGLoader(data)
+		s, err := SVGLoader(data, stop)
 		if err != nil {
 			return nil, err
 		}
 		if s.Raster != nil {
-			return fromImage(s.Raster)
+			return fromImage(s.Raster, stop)
 		}
 		w := int(s.W * 20)
 		h := int(s.H * 20)
@@ -195,25 +199,25 @@ func decodeImage(data []byte) (*Image, error) {
 		if err := pdf.CheckImageSize(data); err != nil {
 			return nil, err
 		}
-		img, err := png.Decode(bytes.NewReader(data))
+		img, err := png.Decode(stop.Reader(bytes.NewReader(data)))
 		if err != nil {
 			return nil, err
 		}
-		return fromImage(img)
+		return fromImage(img, stop)
 	case bytes.HasPrefix(data, []byte("GIF8")):
 		if err := pdf.CheckImageSize(data); err != nil {
 			return nil, err
 		}
-		img, err := gif.Decode(bytes.NewReader(data))
+		img, err := gif.Decode(stop.Reader(bytes.NewReader(data)))
 		if err != nil {
 			return nil, err
 		}
-		return fromImage(img)
+		return fromImage(img, stop)
 	}
 	return nil, fmt.Errorf("unsupported image format")
 }
 
-func fromImage(img image.Image) (*Image, error) {
+func fromImage(img image.Image, stop *cancel.Checker) (*Image, error) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w == 0 || h == 0 {
@@ -224,6 +228,7 @@ func fromImage(img image.Image) (*Image, error) {
 	alpha := make([]byte, 0, w*h)
 	hasAlpha := false
 	for y := b.Min.Y; y < b.Max.Y; y++ {
+		stop.Tick()
 		for x := b.Min.X; x < b.Max.X; x++ {
 			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 			im.Data = append(im.Data, c.R, c.G, c.B)

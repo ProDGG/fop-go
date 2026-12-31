@@ -1,9 +1,11 @@
 package xslt
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/xmldom"
 	"github.com/ProDGG/fop-go/xpath"
 )
@@ -35,6 +37,8 @@ type Transformer struct {
 	messages func(string)
 	baseURI  string // location of the source document
 	depth    int
+	stop     *cancel.Checker
+	tick     func() error // stop.TickErr, nil when nothing can stop the run
 }
 
 type globalState struct {
@@ -51,6 +55,8 @@ type TransformOptions struct {
 	Messages func(string)
 	// SourceURI is the location of the source document (for document()).
 	SourceURI string
+	// Context, when set, stops the transformation once it is done.
+	Context context.Context
 }
 
 // Transform applies the stylesheet to a parsed source document and returns the
@@ -65,6 +71,12 @@ func (s *Stylesheet) Transform(src *xmldom.Node, o TransformOptions) (result *xm
 		docs:     map[string]*xmldom.Node{},
 		messages: o.Messages,
 		baseURI:  o.SourceURI,
+	}
+	if t.stop = cancel.New(o.Context); t.stop != nil {
+		if err := t.stop.Err(); err != nil {
+			return nil, err
+		}
+		t.tick = t.stop.TickErr
 	}
 	for k, v := range o.Params {
 		switch x := v.(type) {
@@ -131,7 +143,7 @@ func (c *execCtx) lookupKey(key string) (xpath.Value, bool) {
 func (c *execCtx) xp() *xpath.Context {
 	return &xpath.Context{
 		Node: c.node, Pos: c.pos, Size: c.size,
-		Vars: c.lookupVar, Funcs: c.t.callFunc, Current: c.node, Data: c,
+		Vars: c.lookupVar, Funcs: c.t.callFunc, Current: c.node, Data: c, Interrupt: c.t.tick,
 	}
 }
 
@@ -289,6 +301,9 @@ func (b *block) exec(c *execCtx) error {
 		cc = &x
 	}
 	for _, in := range b.instrs {
+		if err := c.t.stop.TickErr(); err != nil {
+			return err
+		}
 		if err := in.exec(cc); err != nil {
 			return err
 		}

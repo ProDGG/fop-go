@@ -67,7 +67,7 @@ err = fop.RenderFO(foReader, pdfWriter, fop.Options{})
 `xsl:include`/`xsl:import`/`document()`), `Params` (xsl:param), `Fonts`/`FontDirs`
 (дополнительные TTF), метаданные (`Title`, `Author`, …), `NoCompress`, `SourceResolution`
 (dpi для `px`), `AllowRemote` (http(s)-картинки), `MaxPages` (лимит страниц, по умолчанию
-100 000; при превышении — `fop.ErrPageLimit`), `Warn`.
+100 000; при превышении — `fop.ErrPageLimit`), `Context` (отмена и таймаут), `Warn`.
 
 ## Шаблоны из `fs.FS` (embed)
 
@@ -119,6 +119,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 |---|---|
 | `fop.NewTemplates(fsys, opts)` | рендерер для шаблонов из `fsys`; `opts` действуют для всех вызовов (шрифты, `SourceRoot`, `Params`, `MaxPages`, …) |
 | `t.Render(имя, xml, w)` | XML из `io.Reader` → PDF в `io.Writer`; шаблон может выдавать и XSL-FO, и HTML |
+| `t.RenderContext(ctx, имя, xml, w)` | то же с отменой: останавливается, когда `ctx` завершён (таймаут, ушедший клиент) |
 | `t.WithParams(map[string]string{…})` | копия с другими `xsl:param`; кэш шаблонов общий |
 | `t.Compile(имена…)` | компилирует и кэширует шаблоны заранее |
 | `fop.RenderFS(fsys, имя, xml, w, opts)` | разовый вызов без кэша |
@@ -150,6 +151,27 @@ func handler(w http.ResponseWriter, r *http.Request) {
 
 **Параллельность.** `Templates` безопасен для одновременных вызовов (проверено `go test -race`): скомпилированный
 шаблон только читается, а всё состояние рендера создаётся заново на каждый вызов.
+
+**Отмена и таймаут.** Рендер останавливается по `context.Context` и ничего не оставляет работать в фоне:
+
+```go
+ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+defer cancel()
+
+var pdf bytes.Buffer
+err := reports.RenderContext(ctx, "templates/report.xslt", xml, &pdf)
+if errors.Is(err, context.DeadlineExceeded) {
+    // не успели; горутина и память уже свободны
+}
+```
+
+* Для остальных функций (`Render`, `RenderFO`, `RenderFS`, `RenderFiles`, …) контекст задаётся в `Options.Context`.
+* Проверка есть на всех этапах: разбор XML, XSLT, вёрстка, картинки (и их загрузка по `http(s)`), запись PDF. На
+  тестовых документах функция возвращалась через единицы миллисекунд после отмены, на искусственно тяжёлых — через десятки.
+* При отмене в `w` не пишется ничего. Ошибка подходит под `context.Canceled` или `context.DeadlineExceeded`, а
+  также под причину из `context.WithCancelCause`. Объект `Templates` после этого можно использовать дальше.
+* Не прерываются чтение вашего `io.Reader` и `fs.FS`, первая компиляция шаблона и загрузка шрифтов: их результат
+  общий для всех вызовов.
 
 **Тесты без файлов.** Подставьте `fstest.MapFS` — шаблоны, XML и картинки прямо в коде теста:
 

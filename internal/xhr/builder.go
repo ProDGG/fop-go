@@ -305,30 +305,22 @@ func rebalanceInlineContent(content []Styleable) {
 }
 
 func stripAllWhitespace(content []Styleable) []Styleable {
-	start := 0
-	started := false
-	cur := 0
-	for cur = 0; cur < len(content); cur++ {
-		s := content[cur]
-		if !isLayedOutInInlineContext(s.GetStyle()) {
-			if started {
-				before := len(content)
-				sub := stripInlineContent(append([]Styleable(nil), content[start:cur]...))
-				content = append(append(append([]Styleable(nil), content[:start]...), sub...), content[cur:]...)
-				after := len(content)
-				cur -= before - after
-			}
-			started = false
-		} else if !started {
-			started = true
-			start = cur
+	out := make([]Styleable, 0, len(content))
+	start := 0 // of the run of inline content
+	strip := func(end int) {
+		if end > start {
+			out = append(out, stripInlineContent(append([]Styleable(nil), content[start:end]...))...)
 		}
 	}
-	if started {
-		sub := stripInlineContent(append([]Styleable(nil), content[start:cur]...))
-		content = append(append([]Styleable(nil), content[:start]...), sub...)
+	for i, s := range content {
+		if !isLayedOutInInlineContext(s.GetStyle()) {
+			strip(i)
+			out = append(out, s)
+			start = i + 1
+		}
 	}
-	return content
+	strip(len(content))
+	return out
 }
 
 func isLayedOutInInlineContext(s *Style) bool {
@@ -598,6 +590,7 @@ func (d *Doc) createChildren(lc *LayoutContext, blockParent *Box, parent *xmldom
 	needEndText := inline
 	var previousIB *InlineSrc
 	for _, working := range parent.Children {
+		d.ctx.Stop.Tick()
 		var child Styleable
 		switch working.Type {
 		case xmldom.ElementNode:

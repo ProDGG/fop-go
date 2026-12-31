@@ -2,6 +2,7 @@ package xhr
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/font"
 	"github.com/ProDGG/fop-go/internal/pdf"
 	"github.com/ProDGG/fop-go/xmldom"
@@ -34,6 +36,8 @@ type Options struct {
 	// MarginBlanks draws white space at line ends in page margin boxes, which
 	// Flying Saucer does and the reference reports do not. It is invisible.
 	MarginBlanks bool
+	// Context, when set, stops the rendering once it is done.
+	Context context.Context
 }
 
 // FontData is a font file to register.
@@ -51,6 +55,10 @@ func Render(doc *xmldom.Node, opts Options) ([]byte, error) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
+				if s, ok := r.(cancel.Stopped); ok {
+					rerr = s.Err
+					return
+				}
 				if e, ok := r.(error); ok && errors.Is(e, pdf.ErrPageLimit) {
 					rerr = e
 					return
@@ -81,6 +89,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 		}
 	}
 	ctx := NewCtx(fe)
+	ctx.Stop = cancel.New(opts.Context)
 	m := BuildMatcher(root, func(href string) string {
 		if opts.ResolveResource == nil {
 			return ""
@@ -97,6 +106,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 	fe.addFontFaces(m.FontFaces, opts.ResolveResource, opts.Warn)
 	images := NewImageCache(opts.ResolveResource)
 	images.Warn = opts.Warn
+	images.stop = ctx.Stop
 	d := NewDoc(ctx, m, root, images)
 	lc := newLayoutContext(d)
 	lc.maxPages = opts.MaxPages
@@ -121,6 +131,7 @@ func render(docNode *xmldom.Node, opts Options) ([]byte, error) {
 
 	pdoc := pdf.NewDocument()
 	pdoc.ITextNumbers = true
+	pdoc.Stop = ctx.Stop
 	pdoc.Compress = !opts.NoCompress
 	pdoc.Info = pdf.Info{Title: opts.Title, Author: opts.Author, Subject: opts.Subject, Keywords: opts.Keywords,
 		Creator: opts.Creator, Producer: opts.Producer}

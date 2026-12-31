@@ -81,6 +81,7 @@ func (p *painter) fillRectDots(c *RGB, x, y, w, h int) {
 // ---- page ------------------------------------------------------------------------------
 
 func (p *painter) paintPage(pb *PageBox, no, count int) {
+	p.d.ctx.Stop.Check()
 	p.curPage = pb
 	p.pageNo = no
 	p.pageCnt = count
@@ -226,6 +227,7 @@ func (p *painter) inLayer(c *Box, layer *Layer) bool {
 
 // collect is BoxCollector.collect.
 func (p *painter) collect(layer *Layer, container *Box, col *collected) {
+	p.d.ctx.Stop.Tick()
 	if !p.inLayer(container, layer) {
 		return
 	}
@@ -991,6 +993,7 @@ func (p *painter) strokeOval(c *RGB, x, y, w, h int) {
 func (p *painter) paintInlineContent(lines []*Box, ranges []boxRange) {
 	h := p.newRangeHelper(ranges)
 	for i, b := range lines {
+		p.d.ctx.Stop.Tick()
 		h.pop(i)
 		h.push(i)
 		switch b.Kind {

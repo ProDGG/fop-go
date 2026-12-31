@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/font"
 )
 
@@ -46,6 +47,10 @@ type Document struct {
 	// ITextNumbers formats numbers like iText 5's ByteBuffer.formatDouble
 	// (two decimals, five below one).
 	ITextNumbers bool
+
+	// Stop, when set, makes Write panic with cancel.Stopped once its context is
+	// done; nothing has been written to the output then.
+	Stop *cancel.Checker
 }
 
 // NewDocument creates an empty document.
@@ -511,7 +516,12 @@ func (d *Document) stream(dict string, data []byte, forceCompress bool) []byte {
 		var zb bytes.Buffer
 		zw := zlibPool.Get().(*zlib.Writer)
 		zw.Reset(&zb)
-		zw.Write(data)
+		for rest := data; len(rest) > 0; {
+			d.Stop.Check()
+			n := min(len(rest), 1<<18)
+			zw.Write(rest[:n])
+			rest = rest[n:]
+		}
 		zw.Close()
 		zlibPool.Put(zw)
 		if zb.Len() < len(data) || forceCompress {
@@ -587,6 +597,7 @@ func (d *Document) Write(out io.Writer) error {
 	// fonts
 	fontObjs := map[*Font]int{}
 	for i, f := range d.fonts {
+		d.Stop.Check()
 		fontObjs[f] = d.writeFont(w, f, i)
 	}
 	// images
@@ -601,6 +612,7 @@ func (d *Document) Write(out io.Writer) error {
 	}
 
 	for i, p := range d.Pages {
+		d.Stop.Check()
 		contents := w.add(d.stream("", p.buf.Bytes(), false))
 		var res strings.Builder
 		res.WriteString("<< /ProcSet [/PDF /Text /ImageB /ImageC]")

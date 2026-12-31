@@ -23,6 +23,8 @@ type Context struct {
 	Funcs   FuncResolver
 	Current *xmldom.Node // XSLT current() node
 	Data    interface{}  // free slot for the XSLT engine
+	// Interrupt, when set, is called often; an error from it ends the evaluation.
+	Interrupt func() error
 }
 
 // Sub returns a copy of c with a different focus.
@@ -72,6 +74,11 @@ func (e *Expr) EvalNodes(ctx *Context) (NodeSet, error) {
 type evaluator struct{}
 
 func (ev *evaluator) eval(e expr, ctx *Context) (Value, error) {
+	if ctx.Interrupt != nil {
+		if err := ctx.Interrupt(); err != nil {
+			return nil, err
+		}
+	}
 	switch x := e.(type) {
 	case *numLit:
 		return x.v, nil
@@ -324,6 +331,11 @@ func (ev *evaluator) path(p *pathExpr, ctx *Context) (Value, error) {
 }
 
 func (ev *evaluator) step(st *step, n *xmldom.Node, ctx *Context) ([]*xmldom.Node, error) {
+	if ctx.Interrupt != nil {
+		if err := ctx.Interrupt(); err != nil {
+			return nil, err
+		}
+	}
 	var cand []*xmldom.Node
 	collect := func(c *xmldom.Node) {
 		if matchTest(&st.test, st.axis, c) {

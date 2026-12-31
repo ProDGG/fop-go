@@ -2,6 +2,7 @@ package fo
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/pdf"
 	"github.com/ProDGG/fop-go/xmldom"
 )
@@ -33,9 +35,13 @@ type imageData struct {
 }
 
 // FetchRemote downloads an http(s) resource.
-func FetchRemote(src string) ([]byte, error) {
+func FetchRemote(ctx context.Context, src string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
+	if err != nil {
+		return nil, err
+	}
 	cl := &http.Client{Timeout: 30 * time.Second}
-	resp, err := cl.Get(src)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +70,7 @@ func (e *Engine) readSource(src string) ([]byte, error) {
 		if !e.opts.AllowRemote {
 			return nil, fmt.Errorf("remote images are disabled (enable AllowRemote)")
 		}
-		return FetchRemote(src)
+		return FetchRemote(e.opts.Stop.Context(), src)
 	}
 	p := strings.TrimPrefix(src, "file://")
 	if u, err := url.PathUnescape(p); err == nil && strings.HasPrefix(src, "file:") {
@@ -99,7 +105,10 @@ func (e *Engine) loadImage(src string) (*imageData, error) {
 		}
 		return im, nil
 	}
+	stop := e.opts.Stop
+	stop.Check()
 	data, err := e.readSource(src)
+	stop.Check() // rather than a warning about the image
 	if err != nil {
 		e.images[key] = nil
 		return nil, err
@@ -108,7 +117,7 @@ func (e *Engine) loadImage(src string) (*imageData, error) {
 	if t := bytes.TrimSpace(data); len(t) > 0 && t[0] == '<' {
 		im, err = e.decodeSVG(data)
 	} else {
-		im, err = decodeImage(data)
+		im, err = decodeImage(data, stop)
 	}
 	if err != nil {
 		e.images[key] = nil
@@ -132,21 +141,21 @@ func (e *Engine) decodeSVG(data []byte) (*imageData, error) {
 	return nil, fmt.Errorf("not an SVG document")
 }
 
-func decodeImage(data []byte) (*imageData, error) {
+func decodeImage(data []byte, stop *cancel.Checker) (*imageData, error) {
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xD8}):
 		return decodeJPEG(data)
 	case bytes.HasPrefix(data, []byte("\x89PNG")):
-		return decodePNG(data)
+		return decodePNG(data, stop)
 	case bytes.HasPrefix(data, []byte("GIF8")):
 		if err := pdf.CheckImageSize(data); err != nil {
 			return nil, err
 		}
-		g, err := gif.Decode(bytes.NewReader(data))
+		g, err := gif.Decode(stop.Reader(bytes.NewReader(data)))
 		if err != nil {
 			return nil, err
 		}
-		return fromImage(g, 72, 72)
+		return fromImage(g, 72, 72, stop)
 	}
 	t := bytes.TrimSpace(data)
 	if len(t) > 0 && t[0] == '<' {
@@ -190,11 +199,11 @@ func decodeJPEG(data []byte) (*imageData, error) {
 	return &imageData{wPx: cfg.Width, hPx: cfg.Height, wPt: float64(cfg.Width) * 72 / dx, hPt: float64(cfg.Height) * 72 / dy, img: im}, nil
 }
 
-func decodePNG(data []byte) (*imageData, error) {
+func decodePNG(data []byte, stop *cancel.Checker) (*imageData, error) {
 	if err := pdf.CheckImageSize(data); err != nil {
 		return nil, err
 	}
-	img, err := png.Decode(bytes.NewReader(data))
+	img, err := png.Decode(stop.Reader(bytes.NewReader(data)))
 	if err != nil {
 		return nil, err
 	}
@@ -207,10 +216,10 @@ func decodePNG(data []byte) (*imageData, error) {
 			dx, dy = px*0.0254, py*0.0254
 		}
 	}
-	return fromImage(img, dx, dy)
+	return fromImage(img, dx, dy, stop)
 }
 
-func fromImage(img image.Image, dx, dy float64) (*imageData, error) {
+func fromImage(img image.Image, dx, dy float64, stop *cancel.Checker) (*imageData, error) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w == 0 || h == 0 {
@@ -228,6 +237,7 @@ func fromImage(img image.Image, dx, dy float64) (*imageData, error) {
 		im.ColorSpace = "DeviceGray"
 		im.Data = make([]byte, 0, w*h)
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			stop.Tick()
 			for x := b.Min.X; x < b.Max.X; x++ {
 				g := color.GrayModel.Convert(img.At(x, y)).(color.Gray)
 				im.Data = append(im.Data, g.Y)
@@ -238,6 +248,7 @@ func fromImage(img image.Image, dx, dy float64) (*imageData, error) {
 		im.Data = make([]byte, 0, w*h*3)
 		alpha = make([]byte, 0, w*h)
 		for y := b.Min.Y; y < b.Max.Y; y++ {
+			stop.Tick()
 			for x := b.Min.X; x < b.Max.X; x++ {
 				var c color.NRGBA
 				switch t := img.(type) {

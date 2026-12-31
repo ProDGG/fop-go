@@ -11,6 +11,7 @@ package fop
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/fo"
 	"github.com/ProDGG/fop-go/internal/font"
 	"github.com/ProDGG/fop-go/internal/pdf"
@@ -72,6 +74,12 @@ type Options struct {
 	// pages: a guard against runaway layouts (e.g. a huge font size coming
 	// from the data). 0 means DefaultMaxPages, a negative value no limit.
 	MaxPages int
+	// Context, when set, stops the work once it is done: the function returns
+	// soon with an error that matches context.Canceled or
+	// context.DeadlineExceeded, and nothing has been written to the output.
+	// Templates that serve many documents take a context per call instead, see
+	// Templates.RenderContext.
+	Context context.Context
 	// Warn receives non-fatal problems (missing fonts/images, unsupported
 	// objects, xsl:message output). nil discards them.
 	Warn func(string)
@@ -163,10 +171,36 @@ func (o Options) htmlFonts() ([]xhr.FontData, error) {
 	return o.loadHTMLFonts()
 }
 
+func (o Options) context() context.Context {
+	if o.Context == nil {
+		return context.Background()
+	}
+	return o.Context
+}
+
+// stopWriter ends a serialisation when the context is done.
+type stopWriter struct {
+	w    *bytes.Buffer
+	stop *cancel.Checker
+}
+
+func (s stopWriter) Write(p []byte) (int, error) { return s.w.Write(p) }
+
+func (s stopWriter) WriteString(p string) (int, error) {
+	if err := s.stop.TickErr(); err != nil {
+		return 0, err
+	}
+	return s.w.WriteString(p)
+}
+
 // recoverError turns a panic into an error, so that a defect in this package
 // that some document triggers does not take the calling program down.
 func recoverError(err *error) {
 	if r := recover(); r != nil {
+		if s, ok := r.(cancel.Stopped); ok {
+			*err = s.Err
+			return
+		}
 		*err = fmt.Errorf("fop: internal error: %v\n%s", r, debug.Stack())
 	}
 }
@@ -197,8 +231,11 @@ func transformBytes(xmlData, xslData []byte, opts Options, xmlPath string) (*xml
 // runStylesheet applies a compiled stylesheet to the XML input.
 func runStylesheet(ss *xslt.Stylesheet, xmlData []byte, opts Options, xmlPath string) (res *xmldom.Node, err error) {
 	defer recoverError(&err)
-	src, err := xmldom.ParseBytes(xmlData)
+	src, err := xmldom.ParseBytesContext(opts.context(), xmlData)
 	if err != nil {
+		if stopped := cancel.New(opts.Context).Err(); stopped != nil {
+			return nil, stopped
+		}
 		return nil, fmt.Errorf("parsing XML input: %w", err)
 	}
 	if opts.SourceRoot != "" {
@@ -212,7 +249,7 @@ func runStylesheet(ss *xslt.Stylesheet, xmlData []byte, opts Options, xmlPath st
 	if opts.Warn != nil {
 		msg = func(s string) { opts.Warn("xsl:message: " + s) }
 	}
-	return ss.Transform(src, xslt.TransformOptions{Params: params, Messages: msg, SourceURI: xmlPath})
+	return ss.Transform(src, xslt.TransformOptions{Params: params, Messages: msg, SourceURI: xmlPath, Context: opts.Context})
 }
 
 // promoteRoot returns a document whose element is the first element named name
@@ -280,6 +317,10 @@ func RenderFODocument(doc *xmldom.Node, w io.Writer, opts Options) (err error) {
 	if isHTMLDocument(doc) {
 		return renderHTMLDocument(doc, w, opts)
 	}
+	stop := cancel.New(opts.Context)
+	if err := stop.Err(); err != nil {
+		return err
+	}
 	tree, err := fo.BuildTree(doc)
 	if err != nil {
 		return err
@@ -297,6 +338,7 @@ func RenderFODocument(doc *xmldom.Node, w io.Writer, opts Options) (err error) {
 		BaseDir: opts.BaseDir, Fonts: fm, Warn: opts.Warn, PxPerPt: pxPt, Compress: !opts.NoCompress,
 		Title: opts.Title, Author: opts.Author, Subject: opts.Subject, Keywords: opts.Keywords,
 		Creator: opts.Creator, Producer: opts.Producer, AllowRemote: opts.AllowRemote, MaxPages: opts.maxPages(), ReadFile: opts.readFile,
+		Stop: stop,
 	})
 	if err != nil {
 		return err
@@ -304,11 +346,26 @@ func RenderFODocument(doc *xmldom.Node, w io.Writer, opts Options) (err error) {
 	return pdfDoc.Write(w)
 }
 
+func parseFO(data []byte, opts Options) (*xmldom.Node, error) {
+	doc, err := xmldom.ParseBytesContext(opts.context(), data)
+	if err != nil {
+		if stopped := cancel.New(opts.Context).Err(); stopped != nil {
+			return nil, stopped
+		}
+		return nil, fmt.Errorf("parsing XSL-FO: %w", err)
+	}
+	return doc, nil
+}
+
 // RenderFO renders an XSL-FO document to PDF.
 func RenderFO(foDoc io.Reader, w io.Writer, opts Options) error {
-	doc, err := xmldom.Parse(foDoc)
+	data, err := io.ReadAll(foDoc)
 	if err != nil {
-		return fmt.Errorf("parsing XSL-FO: %w", err)
+		return err
+	}
+	doc, err := parseFO(data, opts)
+	if err != nil {
+		return err
 	}
 	return RenderFODocument(doc, w, opts)
 }
@@ -354,9 +411,9 @@ func RenderFOFile(foPath, pdfPath string, opts Options) error {
 	if opts.BaseDir == "" {
 		opts.BaseDir = filepath.Dir(foPath)
 	}
-	doc, err := xmldom.ParseBytes(data)
+	doc, err := parseFO(data, opts)
 	if err != nil {
-		return fmt.Errorf("parsing XSL-FO: %w", err)
+		return err
 	}
 	return renderToFile(doc, pdfPath, opts)
 }
@@ -419,13 +476,13 @@ func renderHTMLDocument(doc *xmldom.Node, w io.Writer, opts Options) error {
 	}
 	xo := xhr.Options{
 		Title: opts.Title, Author: opts.Author, Subject: opts.Subject, Keywords: opts.Keywords,
-		Creator: opts.Creator, Producer: opts.Producer, NoCompress: opts.NoCompress, Warn: opts.Warn, MaxPages: opts.maxPages(),
+		Creator: opts.Creator, Producer: opts.Producer, NoCompress: opts.NoCompress, Warn: opts.Warn, MaxPages: opts.maxPages(), Context: opts.Context,
 		ResolveResource: func(uri string) ([]byte, error) {
 			if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
 				if !opts.AllowRemote {
 					return nil, fmt.Errorf("remote images are disabled (enable AllowRemote)")
 				}
-				return fo.FetchRemote(uri)
+				return fo.FetchRemote(opts.context(), uri)
 			}
 			if strings.HasPrefix(uri, "file:") {
 				uri = strings.TrimPrefix(strings.TrimPrefix(uri, "file://"), "file:")
@@ -439,6 +496,10 @@ func renderHTMLDocument(doc *xmldom.Node, w io.Writer, opts Options) error {
 			return os.ReadFile(uri)
 		},
 	}
+	stop := cancel.New(opts.Context)
+	if err := stop.Err(); err != nil {
+		return err
+	}
 	var err error
 	if xo.Fonts, err = opts.htmlFonts(); err != nil {
 		return err
@@ -447,11 +508,14 @@ func renderHTMLDocument(doc *xmldom.Node, w io.Writer, opts Options) error {
 	// indent="yes") and parses it again, which re-introduces the layout
 	// whitespace between elements that the stylesheet processing dropped.
 	var ser bytes.Buffer
-	if err := xmldom.Serialize(&ser, doc, true); err != nil {
+	if err := xmldom.Serialize(stopWriter{&ser, stop}, doc, true); err != nil {
 		return err
 	}
-	reparsed, err := xmldom.ParseBytes(ser.Bytes())
+	reparsed, err := xmldom.ParseBytesContext(opts.context(), ser.Bytes())
 	if err != nil {
+		if stopped := stop.Err(); stopped != nil {
+			return stopped
+		}
 		return fmt.Errorf("fop: reparsing HTML result: %w", err)
 	}
 	pdfData, err := xhr.Render(reparsed, xo)

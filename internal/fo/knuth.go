@@ -1,6 +1,10 @@
 package fo
 
-import "math"
+import (
+	"math"
+
+	"github.com/ProDGG/fop-go/internal/cancel"
+)
 
 // This file is a port of Apache FOP's org.apache.fop.layoutmgr.BreakingAlgorithm
 // (Knuth/Plass total-fit line breaking) and the element model it works on.
@@ -119,6 +123,7 @@ func (b *bestRecords) minDemerits() float64 {
 
 // breaker is the Knuth breaking algorithm over a kelem sequence.
 type breaker struct {
+	stop      *cancel.Checker
 	par       []kelem
 	threshold float64
 	force     bool
@@ -254,6 +259,7 @@ func (b *breaker) findBreakingPoints(par []kelem, threshold float64, force bool,
 	lastForced := b.getNode(0)
 
 	for idx := 0; idx < len(b.par); idx++ {
+		b.stop.Tick()
 		previousIsBox = b.handleElementAt(idx, previousIsBox, allowed)
 		if b.activeNodeCount == 0 {
 			if !b.force {

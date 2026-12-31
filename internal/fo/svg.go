@@ -430,6 +430,7 @@ func (p *svgPainter) node(n *xmldom.Node, parent svgStyle) {
 		"title", "desc", "metadata", "style", "filter":
 		return
 	}
+	p.r.e.opts.Stop.Tick()
 	st := p.d.inherit(n, parent)
 	if st.hidden {
 		return

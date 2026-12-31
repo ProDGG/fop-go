@@ -1,6 +1,10 @@
 package fo
 
-import "math"
+import (
+	"math"
+
+	"github.com/ProDGG/fop-go/internal/cancel"
+)
 
 // Port of Apache FOP's PageBreakingAlgorithm and
 // BalancingColumnBreakingAlgorithm on top of BreakingAlgorithm. A "line" of the
@@ -60,6 +64,7 @@ func (b *pBest) reset() {
 }
 
 type pageBreaking struct {
+	stop                                *cancel.Checker
 	seq                                 *blockSeq
 	columns                             pageColumns // nil: a single part of height lineWidth
 	width                               int
@@ -211,6 +216,7 @@ func (b *pageBreaking) find(start int, force bool) int {
 	lastForced := b.lines[0][0]
 	prevBox := false
 	for i := start; i < len(b.seq.els); i++ {
+		b.stop.Tick()
 		e := b.seq.els[i]
 		b.handle(e, i, prevBox)
 		prevBox = e.isBox()
@@ -780,6 +786,7 @@ func (b *pageBreaking) idealBreaks(start int) []int {
 	var pp, p []colRange
 	cur := []colRange{{start, len(b.seq.els) - 1}}
 	for i := 0; i < 1000; i++ {
+		b.stop.Tick()
 		pp, p = p, cur
 		total := 0
 		for _, c := range cur {

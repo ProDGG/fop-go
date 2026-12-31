@@ -1295,6 +1295,7 @@ func (box *Box) layoutInlineContent(lc *LayoutContext, initialY, breakAtLine int
 			}
 			iter := 0
 			for {
+				lc.doc.ctx.Stop.Check()
 				iter++
 				if iter > 100000 {
 					panic("xhr: too many iterations in inline layout")

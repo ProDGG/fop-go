@@ -1,6 +1,7 @@
 package fop
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -56,6 +57,14 @@ func (t *Templates) WithParams(params map[string]string) *Templates {
 // slash-separated path inside the fs.FS) and writes the PDF to w. The
 // stylesheet may produce XSL-FO or HTML.
 func (t *Templates) Render(name string, xml io.Reader, w io.Writer) error {
+	return t.RenderContext(t.opts.Context, name, xml, w)
+}
+
+// RenderContext is Render that stops when ctx is done, for example because of a
+// timeout or because the client has gone away. It returns soon after that, with
+// an error that matches context.Canceled or context.DeadlineExceeded; nothing
+// keeps running and nothing has been written to w.
+func (t *Templates) RenderContext(ctx context.Context, name string, xml io.Reader, w io.Writer) error {
 	ss, err := t.compile(name)
 	if err != nil {
 		return err
@@ -65,6 +74,7 @@ func (t *Templates) Render(name string, xml io.Reader, w io.Writer) error {
 		return err
 	}
 	opts := t.opts
+	opts.Context = ctx
 	opts.readFile = t.readResource(name)
 	res, err := runStylesheet(ss, xmlData, opts, "")
 	if err != nil {

@@ -259,6 +259,7 @@ func containsBlock(n *Node) bool {
 
 // layoutBlockLevel lays out one block-level FO node.
 func (lc *lctx) layoutBlockLevel(n *Node) vitem {
+	lc.e.opts.Stop.Check()
 	switch n.Name {
 	case "block":
 		return lc.layoutBlock(n)
@@ -430,6 +431,7 @@ func emptyInline(n *Node) bool {
 }
 
 func (bb *blockBuilder) node(c *Node) {
+	bb.lc.e.opts.Stop.Tick()
 	lc := bb.lc
 	ib := bb.ib
 	e := lc.e

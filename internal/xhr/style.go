@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"sync"
+
+	"github.com/ProDGG/fop-go/internal/cancel"
 )
 
 // Ctx holds the unit conversion constants shared by all styles (Flying
@@ -13,6 +15,7 @@ type Ctx struct {
 	DotsPerPoint float32
 	MmPerDot     float32
 	Fonts        *FontEngine
+	Stop         *cancel.Checker // ends the run with a panic when its context is done
 }
 
 // NewCtx creates the context used by ITextRenderer.

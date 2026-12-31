@@ -1,6 +1,7 @@
 package fo
 
 import (
+	"github.com/ProDGG/fop-go/internal/cancel"
 	"github.com/ProDGG/fop-go/internal/font"
 	"github.com/ProDGG/fop-go/internal/pdf"
 )
@@ -16,8 +17,9 @@ type SVGDrawing struct {
 
 // ParseSVGDrawing parses SVG data with the same renderer that serves
 // fo:instream-foreign-object.
-func ParseSVGDrawing(data []byte, fonts *font.Manager) (*SVGDrawing, error) {
+func ParseSVGDrawing(data []byte, fonts *font.Manager, stop *cancel.Checker) (*SVGDrawing, error) {
 	e := newTestEngine()
+	e.opts.Stop = stop
 	if fonts != nil {
 		e.fonts = fonts
 		e.opts.Fonts = fonts

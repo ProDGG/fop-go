@@ -142,6 +142,7 @@ func (lc *lctx) breakParagraph(atoms []atom, po paraOpts, firstInBlock bool, act
 		ignoreStart++
 	}
 	for i := range atoms {
+		lc.e.opts.Stop.Tick()
 		a := &atoms[i]
 		switch a.kind {
 		case aWord:
@@ -236,6 +237,7 @@ func (lc *lctx) breakParagraph(atoms []atom, po paraOpts, firstInBlock bool, act
 
 	// find the breaking points (LineLayoutManager.findOptimalBreakingPoints)
 	br := newBreaker(ipd, 0)
+	br.stop = lc.e.opts.Stop
 	br.alignment = textAlign
 	canWrap := !po.nowrap
 	allowed := onlyForcedBreaks
