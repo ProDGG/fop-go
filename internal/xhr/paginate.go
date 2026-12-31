@@ -373,9 +373,9 @@ func calcLayerBounds(l *Layer) {
 // visible reports whether anything of the box may be on the current page.
 func (p *painter) visible(b *Box) bool {
 	if b.boundsSet {
-		return p.clip.Intersects(b.bounds)
+		return p.hits(b.bounds)
 	}
-	return p.clip.Intersects(b.paintingClipEdge()) || b.Kind == KLine && p.intersectsInlineBlocks(b)
+	return p.hits(b.paintingClipEdge()) || b.Kind == KLine && p.intersectsInlineBlocks(b)
 }
 
 func (p *painter) intersectsInlineBlocks(b *Box) bool {

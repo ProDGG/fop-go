@@ -35,7 +35,9 @@ type painter struct {
 	pageCnt   int
 	layer     *Layer
 	clipStack []Rect
-	inMargin  bool // painting a page margin box
+	pageClip  Rect    // clip of the page content
+	touch     [5]bool // its edges that count as inside, see hits
+	inMargin  bool    // painting a page margin box
 
 	marginBlanks bool // Options.MarginBlanks
 
@@ -130,9 +132,40 @@ func (p *painter) paintPage(pb *PageBox, no, count int) {
 	p.page.Clip()
 	p.tx, p.ty = float64(left), float64(top)
 	p.clip = Rect{0, pb.paintingTop, pb.contentWidth(), pb.contentHeight() - 1}
+	p.pageClip = p.clip
+	p.touch[Left], p.touch[Right] = p.clipRounding(left, pb.contentWidth(), left)
+	p.touch[Top], p.touch[Bottom] = p.clipRounding(pb.mbp(Top), pb.contentHeight()-1, top)
 	p.layer = p.d.mainLayer
 	p.paintLayer(p.d.mainLayer.master, p.d.mainLayer)
 	p.page.Restore()
+}
+
+// clipRounding tells whether the clip is a little larger than it should be at
+// its start and end: ITextOutputDevice.getClip maps the clip from points back to
+// dots, and by the rounding errors boxes that only touch it are painted again.
+func (p *painter) clipRounding(start, size, translate int) (lo, hi bool) {
+	scale := 1 / p.dpp
+	inv, t := 1/scale, -float64(float64(translate)*scale)/scale
+	back := func(v int) float64 { return float64(float64(float64(v)*scale)*inv) + t }
+	return back(start) < float64(start-translate), back(start+size) > float64(start+size-translate)
+}
+
+// hits reports whether r is inside the clip at least partly.
+func (p *painter) hits(r Rect) bool {
+	c, pc := p.clip, p.pageClip
+	if p.touch[Top] && c.Y == pc.Y {
+		c.Y, c.H = c.Y-1, c.H+1
+	}
+	if p.touch[Bottom] && c.Y+c.H == pc.Y+pc.H {
+		c.H++
+	}
+	if p.touch[Left] && c.X == pc.X {
+		c.X, c.W = c.X-1, c.W+1
+	}
+	if p.touch[Right] && c.X+c.W == pc.X+pc.W {
+		c.W++
+	}
+	return c.Intersects(r)
 }
 
 func (p *painter) px0(x float64) float64 { return float64(float32(x / p.dpp)) }
@@ -197,7 +230,7 @@ func (b *Box) needsClipOnPaint() bool {
 type Painted interface{}
 
 func (p *painter) intersectsBlock(b *Box) bool {
-	return p.clip.Intersects(b.paintingClipEdge())
+	return p.hits(b.paintingClipEdge())
 }
 
 func (b *Box) paintingClipEdge() Rect {
@@ -277,7 +310,7 @@ func insertRange(l []boxRange, at int, r boxRange) []boxRange {
 
 func (p *painter) intersectsAny(master, container *Box) bool {
 	if container.Kind == KLine {
-		return p.clip.Intersects(container.paintingClipEdge())
+		return p.hits(container.paintingClipEdge())
 	}
 	if container.layer == nil || !container.isBlockish() {
 		if p.intersectsBlock(container) {
