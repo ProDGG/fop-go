@@ -236,7 +236,7 @@ func interpretAll(stream []byte) (texts []Text, images, paths []Shape) {
 			b := Shape{
 				min(ctm[4], ctm[4]+ctm[0]), min(ctm[5], ctm[5]+ctm[3]),
 				max(ctm[4], ctm[4]+ctm[0]), max(ctm[5], ctm[5]+ctm[3])}
-			if b[0] < clip[2]-eps && b[2] > clip[0]+eps && b[1] < clip[3]-eps && b[3] > clip[1]+eps {
+			if v := cut(b); v[2]-v[0] > eps && v[3]-v[1] > eps {
 				images = append(images, b)
 			}
 		case "ET":

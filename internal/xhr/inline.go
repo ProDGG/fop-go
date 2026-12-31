@@ -939,6 +939,12 @@ func calculateTextDecorations(box *Box, baseline int, fm *FontMetrics) []*TextDe
 		return nil
 	}
 	var res []*TextDecoration
+	thickness := func(t float32) int { // TextDecoration.setThickness
+		if n := int(javaRound(t)); n != 0 {
+			return n
+		}
+		return 1
+	}
 	has := func(s string) bool {
 		for _, i := range idents {
 			if i == s {
@@ -954,7 +960,7 @@ func calculateTextDecorations(box *Box, baseline int, fm *FontMetrics) []*TextDe
 		} else {
 			d.Offset = int(javaRound(float32(baseline) + fm.UnderlineOffset))
 		}
-		d.Thickness = int(javaRound(fm.UnderlineThickness))
+		d.Thickness = thickness(fm.UnderlineThickness)
 		if fm.UnderlineOffset == 0 {
 			maxOffset := baseline + int(fm.Descent) - d.Thickness
 			if d.Offset > maxOffset {
@@ -966,12 +972,12 @@ func calculateTextDecorations(box *Box, baseline int, fm *FontMetrics) []*TextDe
 	if has("line-through") {
 		d := &TextDecoration{Ident: "line-through"}
 		d.Offset = int(javaRound(float32(baseline) + fm.StrikeOffset))
-		d.Thickness = int(javaRound(fm.StrikeThickness))
+		d.Thickness = thickness(fm.StrikeThickness)
 		res = append(res, d)
 	}
 	if has("overline") {
 		d := &TextDecoration{Ident: "overline", Offset: 0}
-		d.Thickness = int(javaRound(fm.UnderlineThickness))
+		d.Thickness = thickness(fm.UnderlineThickness)
 		res = append(res, d)
 	}
 	return res
